@@ -56,7 +56,8 @@ for (const form of [auto, testRoom]) {
     // Real emails link the banner (the server passes a public HTTPS base); nothing is embedded.
     assert.ok(actual.html.includes(`src="https://mail.example.org/v2/assets/${form.type}.jpg"`));
     assert.doesNotMatch(actual.html, /cid:/);
-    assert.match(actual.html, /pwd=x&amp;y=1/);
+    assert.match(actual.html, /href="https:\/\/zoom\.us\/j\/84512349876\?y=1"/); // passcode typed, not in the link
+    assert.doesNotMatch(actual.html + actual.text, /pwd=/);
     assert.match(actual.text, /Passcode: ab<&/);
     assert.equal(actual.subject, `${form.type === 'test' ? 'Mock test' : 'Live class'} · Class 2 · Sun 1 Dec, 8:00 PM`);
     assert.deepEqual(actual.history, { Batch: batch, Type: form.type, Title: form.title,
@@ -98,7 +99,7 @@ test('the whole email card is one link for classes; resources keep their own Ope
   const live = await buildMail(auto, { real: true, createMeeting: async () => meeting });
   const card = live.html.split('<a href="https://wa.me')[0];
   assert.equal((card.match(/<a /g) || []).length, 1);
-  assert.match(card, /<a href="https:\/\/zoom.us\/j\/84512349876\?pwd=x&amp;y=1" style="display:block/);
+  assert.match(card, /<a href="https:\/\/zoom.us\/j\/84512349876\?y=1" style="display:block/);
   assert.match(card, /Join the class/);
   const resource = await buildMail({ ...resources, links: ['https://example.org/a'] });
   assert.equal((resource.html.split('<a href="https://wa.me')[0].match(/<a /g) || []).length, 1);
@@ -123,7 +124,7 @@ test('classes and tests show the day with a start-to-end time, and an untitled o
   assert.doesNotMatch(live.html, /Live class &middot;/);
   // The HTML shows the start as a calendar tile plus a large start time, once.
   const block = live.html.slice(live.html.indexOf('data-when'));
-  assert.match(block, /data-when[\s\S]*>Dec<[\s\S]*>1<[\s\S]*>Sun<[\s\S]*>8:00 PM<[\s\S]*Sunday<[\s\S]*Bangladesh time[\s\S]*align="right"[\s\S]*>1 h 30 min<[\s\S]*>until 9:30 PM</);
+  assert.match(block, /data-when[\s\S]*>Dec<[\s\S]*>1<[\s\S]*>Sun<[\s\S]*>8:00 PM<[\s\S]*>Sunday &middot; Bangladesh time<[\s\S]*align="right"[\s\S]*>1 h 30 min<[\s\S]*>until 9:30 PM</);
   assert.equal(live.html.split('8:00 PM').length - 1, 1, 'the start time appears once in the HTML');
   const late = await buildMail({ ...testRoom, start: '2999-12-01T23:00', minutes: '120' }, opts);
   assert.match(late.text, /Sun, 1 Dec · 11:00 PM – 1:00 AM \(Bangladesh time\)/);
@@ -282,7 +283,7 @@ test('a recording names its length, not when it was recorded', async () => {
   const m = await buildMail({ batch, type: 'recorded', source: 'zoom', title: '', rec });
   assert.doesNotMatch(m.html, /data-when|9:56|20 Nov/);
   assert.match(m.html, /Class recording &middot; 2 h 1 min/);
-  assert.equal(preview(m.html), 'The recording of Reading class 2 is ready (2 h 1 min). Watch it any time from this email.');
+  assert.equal(preview(m.html), 'The recording of Reading class 2 is ready (2 h 1 min). Watch it from this email.');
 });
 
 test('no-class reasons include the common ones and stand out in the email', async () => {
@@ -303,4 +304,35 @@ test('emails fit phones: a full document with a phone stylesheet, and key text n
   assert.match(m.html, /white-space:nowrap[^"]*">Meeting ID</);
   const preview = await buildMail({ ...auto, minutes: '90' }, { ...opts, real: false });
   assert.match(preview.html, /^<style>@media only screen and \(max-width:480px\)/); // the page preview behaves the same
+});
+
+test('students type or paste the meeting passcode: it is shown, easy to select, and kept out of every Zoom link', async () => {
+  const invite = 'Join Zoom Meeting\nhttps://us06web.zoom.us/j/81234567890?pwd=SECRET\nMeeting ID: 812 3456 7890\nPasscode: 640645';
+  const pasted = await buildMail({ batch, type: 'live', source: 'paste', invite });
+  assert.match(pasted.html, /href="https:\/\/us06web\.zoom\.us\/j\/81234567890"/);
+  assert.match(pasted.html, /user-select:all[^"]*">640645</); // one tap selects the whole passcode
+  assert.doesNotMatch(pasted.html + pasted.text, /pwd=|SECRET/);
+  // No passcode in the invitation: the link keeps it, or students could not join at all.
+  const noCode = await buildMail({ batch, type: 'live', source: 'paste', invite: 'https://us06web.zoom.us/j/81234567890?pwd=SECRET' });
+  assert.match(noCode.html, /pwd=SECRET/);
+  // A reminder reuses the saved class link: same rule.
+  const at = new Date(Date.now() + 6 * 3600e3 + 26 * 3600e3).toISOString().slice(0, 10) + 'T20:00';
+  const classes = [{ Batch: batch, ID: 'c1', Type: 'live', Start: at, 'Planned min': '60', Title: 'Speaking', Link: 'https://zoom.us/j/84512349876?pwd=SECRET', 'Meeting ID': '84512349876', Passcode: '12345678' }];
+  const reminder = await buildMail({ batch, type: 'reminder', classId: 'c1' }, { classes });
+  assert.doesNotMatch(reminder.html + reminder.text, /pwd=|SECRET/); assert.match(reminder.html, />12345678</);
+  // An outside test link is not a Zoom link: untouched.
+  const outside = await buildMail({ batch, type: 'test', title: 'Mock', start: '2999-12-01T20:00', minutes: '120', where: 'link', testLink: 'https://example.com/mock?pwd=keep' }, { real: true });
+  assert.match(outside.html, /pwd=keep/);
+});
+
+test('on phones the length is one line under the time, in the same style, not a separate block', async () => {
+  const m = await buildMail({ ...auto, start: '2999-12-01T23:15', minutes: '90' }, { real: true, createMeeting: async () => meeting, bannerBase: 'https://mail.example.org/v2/assets' });
+  // Two rows that line up on wide screens: time | length, then day and zone | end time.
+  assert.match(m.html, />11:15 PM<\/div><div[^>]*>Sunday &middot; Bangladesh time<\/div><\/td><td class="w-side"/);
+  assert.match(m.html, /<div class="w-len"[^>]*>1 h 30 min<span class="w-sep" style="display:none">/);
+  assert.match(m.html, /<div class="w-until"[^>]*>until 12:45 AM next day</);
+  // Phones: both parts sit inline on one line, joined by the separator.
+  assert.match(m.html, /\.w-side div\{display:inline!important\}/);
+  assert.match(m.html, /\.w-sep\{display:inline!important\}/);
+  assert.doesNotMatch(m.html, /any time/);
 });

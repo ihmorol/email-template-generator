@@ -116,21 +116,31 @@ async function meeting(title, start, minutes, { real, createMeeting }) {
   return { link: requireUrl(m.join_url, 'meeting link'), id, meetingId: fmtId_(id), passcode: field(m.password, 'passcode', 256) };
 }
 
+// Students type or paste the passcode: when the email shows it, it is taken out of a Zoom link. Without a
+// passcode to show, the link keeps it, or students could not get in at all. Outside links are untouched.
+function typedLink_(link, passcode) {
+  const u = passcode && link ? URL.parse(link) : null;
+  if (!u || !/(^|\.)zoom\.(us|com)$/.test(u.hostname)) return link;
+  u.searchParams.delete('pwd');
+  return u.href;
+}
+
 function pasted(form, live) {
   const p = parseInvite(form.invite);
   if (!p.link) throw new Error(live ? 'Paste a Zoom invitation with a web link.' : 'Paste the recording link.');
   const title = field(form.title, 'title', 256) || p.topic || (live ? 'IELTS live class' : 'IELTS class recording');
   return {
-    d: { title, time: p.time, link: p.link, passcode: p.passcode, meetingId: live && p.meetingId,
+    d: { title, time: p.time, link: typedLink_(p.link, p.passcode), passcode: p.passcode, meetingId: live && p.meetingId,
       button: live ? 'Join the class' : 'Watch the recording', subjectParts: [clip_(title)],
-      preview: live ? title + (p.time ? ' · ' + p.time : '') + '. Join the live class on Zoom from this email.' : 'The recording of ' + title + ' is ready. Watch it any time from this email.' },
+      preview: live ? title + (p.time ? ' · ' + p.time : '') + '. Join the live class on Zoom from this email.' : 'The recording of ' + title + ' is ready. Watch it from this email.' },
     log: live ? { 'Meeting ID': p.meetingId.replace(/\D/g, ''), Link: p.link, Passcode: p.passcode } : { Link: p.link },
   };
 }
 
 const PHONE_CSS_ = '@media only screen and (max-width:480px){' +
   '.w-mid,.w-side{display:block!important;width:100%!important}' +
-  '.w-side{padding:10px 0 0!important;text-align:left!important}' +
+  '.w-side{padding:4px 0 0!important;text-align:left!important}.w-side div{display:inline!important}.w-sep{display:inline!important}' +
+  '.w-len{font-size:15px!important;font-weight:600!important}.w-until{font-size:15px!important;margin:0!important}' +
   '.e-title{font-size:21px!important}.w-big{font-size:26px!important}.c-val{font-size:15px!important;letter-spacing:0!important}}';
 const PHONE_STYLE_ = '<style>' + PHONE_CSS_ + '</style>';
 const EMAIL_DOC_ = body => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -150,7 +160,7 @@ async function timedMail(form, ctx, test) {
     : { link: requireUrl(form.testLink, 'test link'), id: '', meetingId: '', passcode: '' };
   const time = whenText_(start);
   return {
-    d: { title, time: rangeText_(start, minutes), when: { start, minutes }, subjectParts: [typed && clip_(typed), shortWhen_(start)], link: m.link,
+    d: { title, time: rangeText_(start, minutes), when: { start, minutes }, subjectParts: [typed && clip_(typed), shortWhen_(start)], link: typedLink_(m.link, m.passcode),
       preview: title + ' · ' + rangeText_(start, minutes).replace(/^(\w{3}), /, '$1 ').replace(' · ', ', ').replace(' (Bangladesh time)', '') + '. ' +
         (!test ? 'Join the live class on Zoom from this email.' : where === 'zoom' ? 'Join the test room from this email.' : 'Open the test from this email.'),
       meetingId: m.meetingId, passcode: m.passcode, checklist: test && TEST_CHECKLIST,
@@ -167,7 +177,7 @@ function recorded(form) {
   const minutes = r.minutes == null || r.minutes === '' ? '' : integer(r.minutes, 'recording minutes', 0, 7 * 24 * 60);
   return {
     d: { title, time: minutes ? longText_(minutes) : '', link,
-      preview: 'The recording of ' + title + ' is ready' + (minutes ? ' (' + longText_(minutes) + ')' : '') + '. Watch it any time from this email.', passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
+      preview: 'The recording of ' + title + ' is ready' + (minutes ? ' (' + longText_(minutes) + ')' : '') + '. Watch it from this email.', passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
     log: { Start: start, 'Planned min': minutes, 'Actual min': minutes, Link: link },
   };
 }
@@ -180,7 +190,7 @@ function reminder(form, { classes, batch }) {
   const mins = integer(c['Planned min'] || 60, 'class duration', 1, 7 * 24 * 60);
   if (epochOfLocal_(start) + mins * 60_000 < Date.now()) throw new Error('That class has already ended.');
   const title = field(c.Title, 'class title', 256, { required: true });
-  const link = requireUrl(c.Link, 'class link'), lead = startsText_(start);
+  const link = typedLink_(requireUrl(c.Link, 'class link'), field(c.Passcode, 'passcode', 256)), lead = startsText_(start);
   const meetingId = Number.isSafeInteger(c['Meeting ID']) ? String(c['Meeting ID']) : c['Meeting ID'];
   return {
     d: { title, time: whenText_(start), when: { start, minutes: mins }, note: startsText_(start, true), link, meetingId: fmtId_(field(meetingId, 'meeting ID', 64)), passcode: field(c.Passcode, 'passcode', 256),
@@ -465,7 +475,7 @@ function whenBlock_(w, font) {
   const side = w.back || !w.minutes ? null
     : [long(Number(w.minutes)), w.recorded ? 'Length' : 'until ' + at(to) + (to >= 1440 ? ' next day' : '')];
   const lines = w.back ? [off ? 'After ' + off + (off === 1 ? ' day' : ' days') + ' without class' : 'Classes start again this day']
-    : [(w.recorded ? 'Recorded ' : '') + weekday, 'Bangladesh time'];
+    : [(w.recorded ? 'Recorded ' : '') + weekday + ' &middot; Bangladesh time'];
   return '<table role="presentation" data-when width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-family:' + font + '"><tr>' +
     '<td valign="top" width="64" style="width:64px">' +
       '<table role="presentation" width="64" cellpadding="0" cellspacing="0" style="width:64px;border-collapse:separate;border:1px solid #E6E9F0;border-radius:14px;text-align:center;background:#FFFFFF">' +
@@ -478,8 +488,8 @@ function whenBlock_(w, font) {
       '<div style="margin-top:4px;color:#3B4660;font-size:15px">' + lines[0] + '</div>' +
       (lines[1] ? '<div style="margin-top:2px;color:#5B6478;font-size:13px;white-space:nowrap">' + lines[1] + '</div>' : '') + '</td>' +
     (side ? '<td class="w-side" align="right" valign="middle" style="padding-left:12px;white-space:nowrap;text-align:right">' +
-      '<div style="color:#0A1226;font-size:17px;line-height:1.2;font-weight:700">' + side[0] + '</div>' +
-      '<div style="margin-top:2px;color:#5B6478;font-size:13px">' + side[1] + '</div></td>' : '') +
+      '<div class="w-len" style="color:#0A1226;font-size:17px;line-height:1.2;font-weight:700">' + side[0] + '<span class="w-sep" style="display:none"> &middot;&nbsp;</span></div>' +
+      '<div class="w-until" style="margin-top:4px;color:#5B6478;font-size:13px">' + side[1] + '</div></td>' : '') +
   '</tr></table></td></tr></table>';
 }
 
@@ -505,7 +515,7 @@ function emailHtml_(d, img) {
   const table = (style, inner) => '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"' + (style ? ' style="' + style + '"' : '') + '>' + inner + '</table>';
   const code = (label, value) => value
     ? '<tr><td style="padding:6px 12px 6px 0;color:#5B6478;font-size:14px;white-space:nowrap">' + label + '</td>' +
-      '<td class="c-val" align="right" style="padding:6px 0;color:#0A1226;font-size:17px;font-weight:600;font-family:' + mono + ';letter-spacing:0.02em">' + esc_(value) + '</td></tr>'
+      '<td class="c-val" align="right" style="padding:6px 0;color:#0A1226;font-size:17px;font-weight:600;font-family:' + mono + ';letter-spacing:0.02em;-webkit-user-select:all;user-select:all">' + esc_(value) + '</td></tr>'
     : '';
   const pill = href => '<a href="' + esc_(href) + '" style="display:inline-block;margin:0 8px 0 0;padding:9px 18px;border-radius:999px;font-size:14px;font-weight:600;text-decoration:none;' +
     'background:#2563EB;color:#FFFFFF">Open</a>';
