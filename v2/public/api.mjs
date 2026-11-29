@@ -115,7 +115,6 @@ function startUI() {
   const drafts = draftRequests({origin: location.origin, upload: uploadAttachments});
   let drafting = false;
   let titleTouched = false, batches = [], zoomOn = false, recsOn = false, kind = 'live', paste = { live: false, recorded: false }, recs = null, kit = null, timer, seq = 0;
-  let templates = [];
   const pasted = { live: '', recorded: '' };
   let res = [], links = [], off = '', backDay = '', remPick = '', lastReason = '', lenFor = '';
   let day = '', clock = '', stack = [], picked = '', detailName = '', detailEmails = [], editingName = '', lastCheck = { emails: [], skipped: [] }, checkTimer, checkSeq = 0;
@@ -278,7 +277,7 @@ function startUI() {
   function buildClock() {
     for (let h = 1; h <= 12; h++) $('hh').add(new Option(String(h), String(h)));
     for (let m = 0; m < 60; m += 5) $('mm').add(new Option(pad(m), pad(m)));
-    setClock(read('lastTime') || '20:00');
+    useTime(STARTS[0]); // opens at the first usual start time, 7:45 PM
     ['hh', 'mm', 'ap'].forEach(id => $(id).addEventListener('change', readClock));
   }
   function setClock(t) {
@@ -293,12 +292,12 @@ function startUI() {
   }
 
   function syncWhen() {
+    markQuick();
     const start = day && clock ? day + 'T' + clock : '';
     $('start').value = start;
     schedule(0);
   }
   function resetWhen() {
-    store('lastTime', clock);
     day = ymd(new Date());
     renderDays(); setClock(clock); syncWhen();
   }
@@ -621,67 +620,35 @@ function startUI() {
     if (timed()) renderQuick();
   }
 
-  // ---- time: one row of choices. The batch's usual times (or, before it has any, the usual times of
-  // recent Zoom classes) and "Other time", which opens the clock. A new Zoom link is made only for the draft. ----
-  // The teacher's own choice; '' means none yet, so the first usual time is used once the times load.
-  let slotPick = '';
-  const slotKey = s => s.time + '|' + s.minutes;
-  function rangeText(t, min) {
-    const [h, m] = t.split(':').map(Number), a = h * 60 + m, b = a + Number(min), pm = x => Math.floor(x / 60) % 24 >= 12;
-    const c = (x, half) => ((Math.floor(x / 60) % 12) || 12) + ':' + pad(x % 60) + (half ? (pm(x) ? ' PM' : ' AM') : '');
-    return c(a, !(b < 1440 && pm(a) === pm(b))) + ' – ' + c(b, true);
-  }
+  // ---- time: a row of usual start times above an always-open time box. Tapping one fills the box;
+  // the box stays editable. The highlighted button is whatever matches the box, so they never disagree. ----
+  const STARTS = ['19:45', '21:45', '22:15'];
+  const timeText = t => { const [h, m] = t.split(':').map(Number); return ((h % 12) || 12) + ':' + pad(m) + (h < 12 ? ' AM' : ' PM'); };
   function renderQuick() {
     const box = $('quick'); box.innerHTML = '';
     const type = kind === 'test' ? 'test' : 'live';
-    const b = batches.find(x => x.name === picked);
-    const saved = templates.filter(t => t.kind === type);
-    let used = ((b && b.slots) || []).filter(s => s.type === type);
-    if (!saved.length && !used.length && type === 'live') used = zoomTimes();
-    const slots = saved.concat(used.filter(s => !saved.some(t => slotKey(t) === slotKey(s)))).slice(0, 4);
-    if (slotPick && slotPick !== 'other' && !slots.some(s => slotKey(s) === slotPick)) slotPick = '';
-    const pick = slotPick || (slots[0] ? slotKey(slots[0]) : 'other');
-    const chip = (text, key, onPick) => {
+    const last = (batches.find(x => x.name === picked)?.slots || []).find(s => s.type === type)?.time;
+    const times = STARTS.concat(last && !STARTS.includes(last) ? [last] : []);
+    times.forEach((t, i) => {
       const l = document.createElement('label'); l.className = 'chip';
       l.innerHTML = '<input type="radio" name="slot"><span></span>';
-      const r = l.querySelector('input'); r.value = key; r.checked = key === pick;
-      r.onchange = () => { slotPick = key; onPick(); syncWhen(); };
-      l.querySelector('span').textContent = text;
+      const r = l.querySelector('input'); r.value = t;
+      r.onchange = () => { useTime(t); syncWhen(); };
+      l.querySelector('span').textContent = timeText(t);
+      if (i === 3) l.title = 'Last time used for this batch';
       box.append(l);
-    };
-    slots.forEach(s => chip((s.title ? s.title + ' · ' : '') + rangeText(s.time, s.minutes), slotKey(s), () => useSlot(s)));
-    chip('Other time', 'other', () => { $('custom').hidden = false; });
-    $('custom').hidden = pick !== 'other';
-    const sel = slots.find(s => slotKey(s) === pick);
-    if (sel) useSlot(sel);
+    });
+    // The batch's own time is a fourth button only when the row has room for it on one line.
+    if (box.children.length > 3 && box.scrollWidth > box.clientWidth) box.lastElementChild.remove();
+    markQuick();
   }
-  // Before a batch has history: the usual start times of recent Zoom recordings, rounded to 15 minutes.
-  let zoomSlots = null;
-  function zoomTimes() {
-    if (zoomSlots) return zoomSlots;
-    if (!recsOn) return [];
-    zoomSlots = [];
-    call('recentRecordings', [], r => {
-      const count = new Map();
-      r.forEach(x => {
-        const [h, m] = (x.start || '').slice(11, 16).split(':').map(Number);
-        if (!Number.isFinite(h) || !x.minutes) return;
-        const t = (h * 60 + Math.round(m / 15) * 15) % 1440;
-        const len = [60, 90, 120].reduce((a, v) => Math.abs(v - x.minutes) < Math.abs(a - x.minutes) ? v : a);
-        const key = pad(Math.floor(t / 60)) + ':' + pad(t % 60) + '|' + len;
-        count.set(key, (count.get(key) || 0) + 1);
-      });
-      zoomSlots = [...count].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => ({ time: k.slice(0, 5), minutes: Number(k.slice(6)) }));
-      if (timed()) renderQuick();
-    }, null, () => {});
-    return [];
-  }
-  function useSlot(s) {
-    const now = new Date(), today = ymd(now), [h, m] = s.time.split(':').map(Number);
+  function markQuick() { document.querySelectorAll('input[name=slot]').forEach(r => { r.checked = r.value === clock; }); }
+  addEventListener('resize', () => { if (timed()) renderQuick(); });
+  // A start time that has already passed today moves to tomorrow, so the form never opens in an error.
+  function useTime(t) {
+    const now = new Date(), today = ymd(now), [h, m] = t.split(':').map(Number);
     if (day <= today) day = now.getHours() * 60 + now.getMinutes() < h * 60 + m ? today : addDay(today, 1);
-    setClock(s.time); setLength(s.minutes); renderDays();
-    if (!titleTouched) $('zTitle').value = s.title || '';
-    $('custom').hidden = true;
+    setClock(t); renderDays();
   }
   function setLength(min) {
     let r = document.querySelector('input[name=minutes][value="' + min + '"]');
@@ -797,8 +764,14 @@ function startUI() {
       $('subject').textContent = 'Fill in the form above to see the real email';
       setFrame($('frame'), html);
     };
-    if (samples[t]) put(samples[t]); else call('sampleEmail', [t], h => { samples[t] = h; put(h); }, null, () => {});
+    if (samples[t]) return put(samples[t]);
+    // Not loaded yet: clear the frame so the last kind's email never shows under this kind.
+    if (!$('sendBar').hidden || !$('readyCard').hidden) return;
+    sampleShown = ''; $('subject').textContent = ''; setFrame($('frame'), '');
+    call('sampleEmail', [t], h => { samples[t] = h; put(h); }, null, () => {});
   }
+  // Load every kind's sample once, so switching kinds shows the right email at once.
+  const preloadSamples = () => Object.keys(KIND).forEach(k => { if (!samples[k]) call('sampleEmail', [k], h => { samples[k] = h; }, null, () => {}); });
   function hidePreview() { $('sendBar').hidden = true; showKit(null); showSample(); }
   function schedule(delay) {
     if (drafting || !$('readyCard').hidden) return; // keep showing the email that is waiting in Gmail
@@ -943,7 +916,7 @@ function startUI() {
       const l = document.createElement('label'); l.className = 'chip';
       const r = document.createElement('input'); r.type = 'radio'; r.name = 'batch'; r.value = b.name;
       r.checked = b.name === picked;
-      r.onchange = () => { picked = b.name; slotPick = ''; store('lastBatch', b.name); fillTitle(); if (kind === 'reminder') renderRem(); schedule(0); };
+      r.onchange = () => { picked = b.name; store('lastBatch', b.name); fillTitle(); if (kind === 'reminder') renderRem(); schedule(0); };
       const n = document.createElement('span'); n.textContent = b.name;
       const c = document.createElement('span'); c.className = 'count'; c.textContent = b.count;
       l.append(r, n, c); box.append(l);
@@ -1092,7 +1065,7 @@ function startUI() {
   let first = true;
   function refresh(then) {
     call('pageData', [], r => {
-      batches = r.batches; templates = r.templates || [];
+      batches = r.batches;
       const z = r.zoom || {};
       zoomOn = Boolean(z.connected && z.create); recsOn = Boolean(z.connected && z.recordings);
       showZoomNote(z);
@@ -1115,7 +1088,7 @@ function startUI() {
   $('invite').addEventListener('input', () => { pasted[kind] = $('invite').value; schedule(500); });
   ['zTitle', 'title', 'tip', 'resTitle', 'resNote', 'breakNote', 'msgTitle', 'msgText', 'testLink'].forEach(id => $(id).addEventListener('input', () => schedule(600)));
   document.querySelectorAll('input[name=where]').forEach(r => r.addEventListener('change', () => { $('testLink').hidden = testWhere() !== 'link'; schedule(0); }));
-  day = ymd(new Date()); renderDays(); buildClock(); syncWhen();
+  day = ymd(new Date()); renderDays(); buildClock(); syncWhen(); preloadSamples();
   $('bEmails').addEventListener('input', runCheck);
   $('batchSearch').addEventListener('input', () => renderChips());
   $('listSearch').addEventListener('input', renderBatchList);

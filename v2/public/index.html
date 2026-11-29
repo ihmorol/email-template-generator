@@ -168,7 +168,9 @@ details[open] summary::after{transform:rotate(225deg)}
 .picker .rec{background:#fff}
 .sheet.picker{height:85dvh}
 @media (min-width:960px){.sheet.picker{height:min(720px,90dvh)}.picker .picker-search{padding:16px 24px 0}}
-.custom{display:grid;gap:12px;margin-top:12px;padding:12px;border-radius:12px;background:var(--page)}
+.custom{display:grid;justify-items:start;gap:12px;margin-top:12px;padding:12px;border-radius:12px;background:var(--page)}
+#quick{flex-wrap:nowrap;overflow:hidden}
+#quick .chip{flex:none;padding-inline:14px;font-variant-numeric:tabular-nums}
 .opt{font-weight:400;color:var(--muted)}
 .labelrow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
 .labelrow label.field{margin:0}
@@ -340,7 +342,7 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
         <div class="when">
           <div><label class="field" id="timeLabel">Time</label>
             <div class="chips" id="quick" role="radiogroup" aria-labelledby="timeLabel"></div>
-            <div class="custom" id="custom" hidden>
+            <div class="custom" id="custom">
               <div class="clock" role="group" aria-label="Start time">
                 <select id="hh" aria-label="Hour"></select><span class="colon" aria-hidden="true">:</span><select id="mm" aria-label="Minutes"></select><select id="ap" aria-label="AM or PM"><option>AM</option><option>PM</option></select>
               </div>
