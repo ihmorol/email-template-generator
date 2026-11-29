@@ -245,6 +245,7 @@ async function buildMail(form, { real = false, classes = [], createMeeting = nul
   if (typeof real !== 'boolean' || !Array.isArray(classes)) throw new Error('Invalid mail options.');
   if (['live', 'recorded'].includes(kind) && !['paste', 'zoom'].includes(form.source ?? 'paste')) throw new Error('Invalid class source.');
   const batch = field(form.batch, 'batch name', 256, { required: true });
+  const theme = themeOf_(form.theme);
   const tip = kind === 'message' ? '' : field(form.tip, 'tip', 2048, { multiline: true }) || DEFAULT_TIP;
   const banner = KINDS[kind].banner;
   const urls = bannerUrls(bannerBase, banner);
@@ -253,7 +254,7 @@ async function buildMail(form, { real = false, classes = [], createMeeting = nul
   d.tip = tip;
   return {
     subject: d.subject || KINDS[kind].subject + d.title + (d.inSubject ? ' | ' + d.inSubject : ''),
-    html: emailHtml_(d, real ? 'cid:banner' : urls.preview), text: plainText_(d), copyHtml: emailHtml_(d, urls.copy),
+    html: themed_(emailHtml_(d, real ? 'cid:banner' : urls.preview), theme), text: plainText_(d), copyHtml: themed_(emailHtml_(d, urls.copy), theme),
     kind, banner, history: { Batch: batch, Type: kind, Title: d.title, ...log },
   };
 }
@@ -390,7 +391,8 @@ function plainText_(d) {
 }
 
 // What each kind of email looks like before anything is filled in (shown as a sample on the page).
-function sampleEmail(kind) {
+function sampleEmail(kind, theme) {
+  theme = theme === 'dark' ? 'dark' : 'light';
   kind = typeof kind === 'string' && Object.hasOwn(MAKERS_, kind) ? kind : 'live';
   const t = new Date(Date.now() + UTC_OFFSET_MIN * 6e4 + 864e5).toISOString().slice(0, 10) + 'T20:00';
   const codes = { link: 'https://zoom.us', meetingId: '••• •••• ••••', passcode: '••••••' };
@@ -407,7 +409,7 @@ function sampleEmail(kind) {
   }[kind];
   d.kind = kind;
   d.tip = kind === 'message' ? '' : DEFAULT_TIP;
-  return emailHtml_(d, ASSETS + KINDS[kind].banner + '.jpg');
+  return themed_(emailHtml_(d, ASSETS + KINDS[kind].banner + '.jpg'), theme);
 }
 
 // Inline styles only (Gmail drops most <style> rules) and email-safe tables.
@@ -433,6 +435,21 @@ function whenBlock_(w, font) {
       '<div style="margin-top:2px;color:#5B6478;font-size:13px">Bangladesh time</div></td>' +
   '</tr></table>';
 }
+
+// Dark theme: the same design on a dark card. Only colours inside the email's own style attributes change;
+// the teacher's words are escaped text and never sit in one. The blue button and kind dots stay as they are.
+const DARK_ = {
+  color: { '#0A1226': '#EEF1F8', '#3B4660': '#C3CADB', '#5B6478': '#98A1B6', '#1D4ED8': '#9DB8FF', '#B5660A': '#F0A85A' },
+  background: { '#FFFFFF': '#151C2E', '#F4F6FB': '#0D1322', '#EAF0FF': '#1B2847', '#0A1226': '#2B3A5C' },
+  border: { '#E6E9F0': '#27314A' },
+};
+function themed_(html, theme) {
+  if (theme !== 'dark') return html;
+  return html.replace(/style="([^"]*)"/g, (m, css) => 'style="' + css
+    .replace(/(^|;)(\s*)(color|background)(\s*:\s*)(#[0-9A-Fa-f]{6})/g, (x, sep, sp, prop, colon, hex) => sep + sp + prop + colon + (DARK_[prop][hex.toUpperCase()] || hex))
+    .replace(/solid (#[0-9A-Fa-f]{6})/g, (x, hex) => 'solid ' + (DARK_.border[hex.toUpperCase()] || hex)) + '"');
+}
+const themeOf_ = t => { if (t === undefined || t === 'light' || t === 'dark') return t || 'light'; throw new Error('Pick the light or dark email theme.'); };
 
 function emailHtml_(d, img) {
   const k = KINDS[d.kind] || KINDS.live;

@@ -224,3 +224,19 @@ test('a reminder note says when relative to today; the when-block carries the cl
   assert.equal(m.html.split('8:00 PM').length - 1, 1, 'the clock time appears once in the email body');
   assert.match(m.html, /data-when/);
 });
+
+test('the dark theme recolours only the email design; your words and the blue button stay as they are', async () => {
+  const form = { batch, type: 'message', title: 'Fees', message: 'Pay #FFFFFF color:#0A1226 by Friday https://example.com/pay' };
+  const light = await buildMail(form), same = await buildMail({ ...form, theme: 'light' }), dark = await buildMail({ ...form, theme: 'dark' });
+  assert.equal(same.html, light.html); // light is the default and unchanged
+  assert.notEqual(dark.html, light.html);
+  assert.match(dark.html, /background:#151C2E/); // dark card
+  assert.doesNotMatch(dark.html, /style="[^"]*(?:background:#FFFFFF|color:#0A1226)/); // no light card or dark-on-dark text left
+  assert.match(dark.html, /Pay #FFFFFF color:#0A1226 by Friday/); // the teacher's text is untouched
+  assert.equal(dark.text, light.text); // plain text has no theme
+  assert.equal(dark.subject, light.subject);
+  const live = sampleEmail('live', 'dark');
+  assert.match(live, /background:#2563EB/); // the button keeps its blue
+  assert.equal(sampleEmail('live'), sampleEmail('live', 'light'));
+  await assert.rejects(buildMail({ ...form, theme: 'sepia' }), /theme/i);
+});

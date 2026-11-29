@@ -116,6 +116,7 @@ function startUI() {
   let drafting = false;
   let titleTouched = false, batches = [], zoomOn = false, recsOn = false, kind = 'live', paste = { live: false, recorded: false }, recs = null, kit = null, timer, seq = 0;
   const pasted = { live: '', recorded: '' };
+  let theme = 'light'; // the email's theme; every visit starts on light
   let res = [], links = [], off = '', backDay = '', remPick = '', lastReason = '', lenFor = '';
   let day = '', clock = '', stack = [], picked = '', detailName = '', detailEmails = [], editingName = '', lastCheck = { emails: [], skipped: [] }, checkTimer, checkSeq = 0;
   const $ = id => document.getElementById(id);
@@ -385,7 +386,7 @@ function startUI() {
       files: fileMetadata(activeFiles()), links: kind === 'resources' ? links.slice() : [],
       note: kind === 'resources' ? $('resNote').value : $('breakNote').value,
       from: off, back: backDay, reason: reason(),
-      message: $('msgText').value,
+      message: $('msgText').value, theme,
     };
   }
 
@@ -728,7 +729,7 @@ function startUI() {
     if (url) el.href = url; else el.removeAttribute('href');
     el.hidden = !url;
   }
-  function hideReady() { $('readyCard').hidden = true; $('previewTitle').textContent = 'Email preview'; sampleShown = ''; schedule(0); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  function hideReady() { $('readyCard').hidden = true; $('themeSwitch').hidden = false; $('previewTitle').textContent = 'Email preview'; sampleShown = ''; schedule(0); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   function showReady(r, opened) {
     const card = $('readyCard');
     $('readyText').textContent = 'Draft saved for ' + plural(r.count, 'student') + '. Nothing was sent.';
@@ -738,6 +739,7 @@ function startUI() {
     $('checkDrafts').hidden = true;
     $('sendBar').hidden = true;
     $('previewTitle').textContent = 'The email waiting in Gmail'; $('sampleTag').hidden = true;
+    $('themeSwitch').hidden = true; // this draft is already saved in its theme
     $('subject').innerHTML = 'Subject <b></b>'; $('subject').querySelector('b').textContent = r.subject;
     setFrame($('frame'), r.html);
     showKit(r.copy);
@@ -766,10 +768,10 @@ function startUI() {
   const samples = {};
   let sampleShown = '';
   function showSample() {
-    const t = kind;
+    const k = kind, t = kind + ':' + theme;
     if (sampleShown === t) return;
     const put = html => {
-      if (kind !== t || !$('sendBar').hidden || !$('readyCard').hidden) return;
+      if (kind + ':' + theme !== t || !$('sendBar').hidden || !$('readyCard').hidden) return;
       sampleShown = t; $('sampleTag').hidden = false;
       $('subject').textContent = 'Fill in the form above to see the real email';
       setFrame($('frame'), html);
@@ -778,10 +780,17 @@ function startUI() {
     // Not loaded yet: clear the frame so the last kind's email never shows under this kind.
     if (!$('sendBar').hidden || !$('readyCard').hidden) return;
     sampleShown = ''; $('subject').textContent = ''; setFrame($('frame'), '');
-    call('sampleEmail', [t], h => { samples[t] = h; put(h); }, null, () => {});
+    call('sampleEmail', [k, theme], h => { samples[t] = h; put(h); }, null, () => {});
   }
-  // Load every kind's sample once, so switching kinds shows the right email at once.
-  const preloadSamples = () => Object.keys(KIND).forEach(k => { if (!samples[k]) call('sampleEmail', [k], h => { samples[k] = h; }, null, () => {}); });
+  // Load every kind's sample once per theme, so switching shows the right email at once.
+  const preloadSamples = () => Object.keys(KIND).forEach(k => {
+    const t = k + ':' + theme, th = theme;
+    if (!samples[t]) call('sampleEmail', [k, th], h => { samples[t] = h; }, null, () => {});
+  });
+  // Light | Dark beside the preview title: the preview and the Gmail draft use the chosen theme.
+  document.querySelectorAll('input[name=theme]').forEach(r => r.addEventListener('change', () => {
+    theme = r.value; preloadSamples(); schedule(0);
+  }));
   function hidePreview() { $('sendBar').hidden = true; showKit(null); showSample(); }
   function schedule(delay) {
     if (drafting || !$('readyCard').hidden) return; // keep showing the email that is waiting in Gmail

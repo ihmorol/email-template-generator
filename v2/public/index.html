@@ -177,6 +177,10 @@ details[open] summary::after{transform:rotate(225deg)}
 .seg2 label:focus-within{outline:2px solid var(--brand);outline-offset:1px}
 @media (hover:hover){.seg2 label:not(:has(input:checked)):hover{background:var(--page);color:var(--ink)}}
 .ends{color:var(--muted);font-size:15px}
+/* preview header: title on the left, the email theme switch on the right */
+.previewhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.previewhead h2{margin:0}
+.seg2.small label{min-width:0;min-height:40px;padding:0 12px;font-size:14px}
 .ends b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 #quick{flex-wrap:nowrap;overflow:hidden}
 #quick .chip{flex:none;padding-inline:14px;font-variant-numeric:tabular-nums}
@@ -304,7 +308,7 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
 .ready .link{display:block;width:100%;text-align:center}
 @media (max-width:959px){
  #previewCard{margin:24px -16px 0;padding:0;background:transparent;box-shadow:none;border-radius:0}
- #previewCard h2,#previewCard .subject{padding:0 20px}
+ #previewCard .previewhead,#previewCard .subject{padding:0 20px}
  #previewCard iframe{border-radius:0}
 }
 .znote{margin:-8px 0 16px;padding:10px 12px;border-radius:12px;font-size:14px;background:var(--page);color:var(--ink2)}
@@ -459,7 +463,12 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
     </div>
 
     <div class="card" id="previewCard">
-      <h2><span id="previewTitle">Email preview</span> <span class="tag" id="sampleTag">Sample</span></h2>
+      <div class="previewhead">
+        <h2><span id="previewTitle">Email preview</span> <span class="tag" id="sampleTag">Sample</span></h2>
+        <div class="seg2 small" id="themeSwitch" role="radiogroup" aria-label="Email theme">
+          <label><input type="radio" name="theme" value="light" checked><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+        </div>
+      </div>
       <div class="subject" id="subject"></div>
       <iframe sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" scrolling="no" referrerpolicy="no-referrer" id="frame" title="Email preview"></iframe>
       <div class="copykit" id="copyKit" hidden>
