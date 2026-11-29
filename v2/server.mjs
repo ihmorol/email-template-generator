@@ -67,7 +67,7 @@ export async function createApp({origin, auth, gmail, zoom, store}) {
     saveBatch: (oldName, name, text) => store.saveBatch(oldName, name, text),
     deleteBatch: name => store.deleteBatch(name),
     recentRecordings: () => zoom.recordings(),
-    sampleEmail: kind => mail.sampleEmail(kind),
+    sampleEmail: (kind, theme) => mail.sampleEmail(kind, theme),
     preview: form => workflow.preview(form),
     prepareDraft: (id, form, session) => workflow.prepareDraft(id, form, session),
     draftStatus: id => workflow.status(id),
