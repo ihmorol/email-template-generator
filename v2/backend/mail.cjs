@@ -132,14 +132,15 @@ function pasted(form, live) {
   return {
     d: { title, time: p.time, link: typedLink_(p.link, p.passcode), passcode: p.passcode, meetingId: live && p.meetingId,
       button: live ? 'Join the class' : 'Watch the recording', subjectParts: [clip_(title)],
-      preview: live ? title + (p.time ? ' · ' + p.time : '') + '. Join the live class on Zoom from this email.' : 'The recording of ' + title + ' is ready. Watch it any time from this email.' },
+      preview: live ? title + (p.time ? ' · ' + p.time : '') + '. Join the live class on Zoom from this email.' : 'The recording of ' + title + ' is ready. Watch it from this email.' },
     log: live ? { 'Meeting ID': p.meetingId.replace(/\D/g, ''), Link: p.link, Passcode: p.passcode } : { Link: p.link },
   };
 }
 
 const PHONE_CSS_ = '@media only screen and (max-width:480px){' +
   '.w-mid,.w-side{display:block!important;width:100%!important}' +
-  '.w-side{padding:10px 0 0!important;text-align:left!important}' +
+  '.w-side{padding:4px 0 0!important;text-align:left!important}.w-side div{display:inline!important}.w-sep{display:inline!important}' +
+  '.w-len{font-size:15px!important;font-weight:600!important}.w-until{font-size:15px!important;margin:0!important}' +
   '.e-title{font-size:21px!important}.w-big{font-size:26px!important}.c-val{font-size:15px!important;letter-spacing:0!important}}';
 const PHONE_STYLE_ = '<style>' + PHONE_CSS_ + '</style>';
 const EMAIL_DOC_ = body => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -176,7 +177,7 @@ function recorded(form) {
   const minutes = r.minutes == null || r.minutes === '' ? '' : integer(r.minutes, 'recording minutes', 0, 7 * 24 * 60);
   return {
     d: { title, time: minutes ? longText_(minutes) : '', link,
-      preview: 'The recording of ' + title + ' is ready' + (minutes ? ' (' + longText_(minutes) + ')' : '') + '. Watch it any time from this email.', passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
+      preview: 'The recording of ' + title + ' is ready' + (minutes ? ' (' + longText_(minutes) + ')' : '') + '. Watch it from this email.', passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
     log: { Start: start, 'Planned min': minutes, 'Actual min': minutes, Link: link },
   };
 }
@@ -474,7 +475,7 @@ function whenBlock_(w, font) {
   const side = w.back || !w.minutes ? null
     : [long(Number(w.minutes)), w.recorded ? 'Length' : 'until ' + at(to) + (to >= 1440 ? ' next day' : '')];
   const lines = w.back ? [off ? 'After ' + off + (off === 1 ? ' day' : ' days') + ' without class' : 'Classes start again this day']
-    : [(w.recorded ? 'Recorded ' : '') + weekday, 'Bangladesh time'];
+    : [(w.recorded ? 'Recorded ' : '') + weekday + ' &middot; Bangladesh time'];
   return '<table role="presentation" data-when width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-family:' + font + '"><tr>' +
     '<td valign="top" width="64" style="width:64px">' +
       '<table role="presentation" width="64" cellpadding="0" cellspacing="0" style="width:64px;border-collapse:separate;border:1px solid #E6E9F0;border-radius:14px;text-align:center;background:#FFFFFF">' +
@@ -487,8 +488,8 @@ function whenBlock_(w, font) {
       '<div style="margin-top:4px;color:#3B4660;font-size:15px">' + lines[0] + '</div>' +
       (lines[1] ? '<div style="margin-top:2px;color:#5B6478;font-size:13px;white-space:nowrap">' + lines[1] + '</div>' : '') + '</td>' +
     (side ? '<td class="w-side" align="right" valign="middle" style="padding-left:12px;white-space:nowrap;text-align:right">' +
-      '<div style="color:#0A1226;font-size:17px;line-height:1.2;font-weight:700">' + side[0] + '</div>' +
-      '<div style="margin-top:2px;color:#5B6478;font-size:13px">' + side[1] + '</div></td>' : '') +
+      '<div class="w-len" style="color:#0A1226;font-size:17px;line-height:1.2;font-weight:700">' + side[0] + '<span class="w-sep" style="display:none"> &middot;&nbsp;</span></div>' +
+      '<div class="w-until" style="margin-top:4px;color:#5B6478;font-size:13px">' + side[1] + '</div></td>' : '') +
   '</tr></table></td></tr></table>';
 }
 
