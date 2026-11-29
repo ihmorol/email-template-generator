@@ -1,0 +1,144 @@
+import { createHash } from 'node:crypto';
+import mail from './mail.cjs';
+
+const assets = new Set(['live', 'recorded', 'reminder', 'resources', 'noclass', 'notice', 'test']);
+export function bannerPath(name) {
+  if (!assets.has(name)) throw new Error('Unknown email banner.');
+  return new URL(`../../apps-script/assets/${name}.jpg`, import.meta.url);
+}
+
+const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+const automatic = f => (f.type === 'live' && f.source === 'zoom') || (f.type === 'test' && f.where !== 'link');
+const gmailLinks = (email, id) => {
+  const draftsUrl = 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(email) + '#drafts';
+  return { draftsUrl, draftUrl: draftsUrl + '?compose=' + encodeURIComponent(id) };
+};
+
+function validateForm(form) {
+  if (!form || typeof form !== 'object' || Array.isArray(form) || typeof form.batch !== 'string') throw new Error('Pick a batch first.');
+  const files = form.files ?? [];
+  if (!Array.isArray(files) || files.length > 15 || (files.length && form.type !== 'resources')) throw new Error('Choose up to 15 files for a resource email.');
+  let total = 0;
+  for (const f of files) {
+    if (!f || Object.keys(f).some(k => !['name', 'size', 'mime'].includes(k)) || typeof f.name !== 'string' || !f.name || f.name.length > 255 || typeof f.mime !== 'string' || f.mime.length > 127 || !Number.isSafeInteger(f.size) || f.size < 0) throw new Error('Select the resource files again.');
+    total += f.size;
+  }
+  if (total > 18 * 1024 * 1024) throw new Error('Attachments must total 18 MiB or less.');
+}
+
+export function createWorkflow({store, zoom, gmail, origin, assetBase = origin + '/v2/assets/'}) {
+  const busy = new Set();
+  async function exclusive(id, action) {
+    if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid draft request.');
+    if (busy.has(id)) throw new Error('This draft is already being prepared.');
+    busy.add(id);
+    try { return await action(); } finally { busy.delete(id); }
+  }
+  // The provider may or may not have acted. Retrying the same request cannot settle that, so the
+  // page asks the teacher to look first and then offers a fresh draft.
+  const unsure = (session, text, cause) => {
+    if (cause) console.error('Unconfirmed:', cause.message); // ponytail: temporary until Phase 0 logging
+    return Object.assign(new Error(text), {uncertain: true, draftsUrl: gmailLinks(session.email, '').draftsUrl});
+  };
+  const ZOOM_UNSURE = 'Zoom didn’t confirm the meeting. Look in your Zoom meetings: if it is there, paste its invitation instead. If not, press Make a new draft.';
+  const GMAIL_UNSURE = 'Gmail didn’t confirm this draft. Look in Gmail Drafts: if the email is there, use it. If not, press Make a new draft.';
+  const options = form => ({classes: store.classes(form.batch), bannerBase: assetBase});
+  function roster(name) {
+    const to = store.recipients(name);
+    if (!to.length) throw new Error('Add student emails to the batch first.');
+    return to;
+  }
+  const kit = (m, to) => ({subject: m.subject, html: m.copyHtml, text: m.text, emails: to});
+  function ready(op, email) {
+    const d = op.data, m = d.mail;
+    return {count: d.recipients.length, subject: m.subject, zoom: !!d.meeting, html: m.copyHtml, copy: kit(m, d.recipients), ...gmailLinks(email, d.messageId)};
+  }
+  function complete(op, messageId) {
+    const d = op.data, name = store.batchName(d.batchId);
+    if (name) store.recordClass(name, {...d.mail.history, ID: op.id, Students: d.recipients.length, 'Sent at': d.created});
+    d.messageId = messageId;
+    store.saveOperation(op.id, op.fingerprint, 'complete', d);
+    op.state = 'complete';
+  }
+  async function prepare(id, form, session) {
+    validateForm(form);
+    const fingerprint = createHash('sha256').update(JSON.stringify(form)).digest('hex');
+    let op = store.getOperation(id);
+    if (op && op.fingerprint !== fingerprint) throw new Error('The form changed. Start a new draft.');
+    if (!op) {
+      const recipients = roster(form.batch), batchId = store.batchId(form.batch);
+      if (recipients.length > 499) throw new Error('Split this batch into groups of at most 499 BCC recipients.');
+      // Validate everything before creating an external meeting or draft.
+      await mail.buildMail(form, options(form));
+      op = {id, fingerprint, state: 'new', data: {batchId, recipients, created: new Date(Date.now() + 360 * 60000).toISOString().slice(0, 16).replace('T', ' ')}};
+    }
+    const d = op.data;
+    const save = state => { store.saveOperation(id, fingerprint, state, d); op.state = state; };
+    if (op.state === 'complete') return ready(op, session.email);
+    if (op.state === 'creatingMeeting') throw unsure(session, ZOOM_UNSURE);
+    if (op.state === 'creatingDraft') throw unsure(session, GMAIL_UNSURE);
+    if (!d.mail) {
+      d.mail = await mail.buildMail(form, {...options(form), real: true, createMeeting: async (...args) => {
+        if (d.meeting) return d.meeting;
+        save('creatingMeeting');
+        try { d.meeting = await zoom.meeting(...args); } catch (e) {
+          if (e.notCreated) { save('new'); throw e; }
+          throw unsure(session, ZOOM_UNSURE, e);
+        }
+        save('meetingReady');
+        return d.meeting;
+      }});
+      save('built');
+    }
+    const m = d.mail;
+    const payload = {owner: session.email, recipients: d.recipients, subject: m.subject, text: m.text, html: m.html};
+    if (!d.draftId) {
+      save('creatingDraft');
+      let draft;
+      try { draft = await gmail.draft(session.accessToken, payload); } catch (e) {
+        if (e.notCreated) { save('built'); throw e; }
+        throw unsure(session, GMAIL_UNSURE, e);
+      }
+      d.draftId = draft.id; d.messageId = draft.messageId;
+      save('draftReady');
+    }
+    if (form.files?.length) {
+      // An attachment update replaces the message ID, not the draft ID. Recover if the browser lost the acknowledgement.
+      if (op.state === 'awaitingFiles') {
+        const current = await gmail.getMessageId(session.accessToken, d.draftId);
+        if (current !== d.messageId) {
+          throw new Error('This draft has changed in Gmail. Check its attachments in Drafts before trying again.');
+        }
+      }
+      const {uploadUrl} = await gmail.beginAttachmentUpload(session.accessToken, d.draftId);
+      save('awaitingFiles');
+      return {...ready(op, session.email), attachment: {...payload, uploadUrl}};
+    }
+    complete(op, d.messageId);
+    return ready(op, session.email);
+  }
+  // The saved operation state, in the words the page shows as steps. Read-only; safe to poll.
+  const STEP = {creatingMeeting: 'zoom', meetingReady: 'gmail', built: 'gmail', creatingDraft: 'gmail', draftReady: 'files', awaitingFiles: 'files', complete: 'done'};
+  return {
+    status(id) {
+      if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid draft request.');
+      return STEP[store.getOperation(id)?.state] ?? 'waiting';
+    },
+    async preview(form) {
+      validateForm(form);
+      const to = roster(form.batch), m = await mail.buildMail(form, options(form));
+      return {count: to.length, html: m.html, subject: m.subject, copy: automatic(form) ? null : kit(m, to)};
+    },
+    prepareDraft: (id, form, session) => exclusive(id, () => prepare(id, form, session)),
+    finishDraft: (id, messageId, session) => exclusive(id, async () => {
+      const op = store.getOperation(id);
+      if (!op || !['awaitingFiles', 'complete'].includes(op.state)) throw new Error('No attachment draft is waiting.');
+      if (op.state !== 'complete') {
+        const current = await gmail.getMessageId(session.accessToken, op.data.draftId);
+        if (current === op.data.messageId || current !== messageId) throw new Error('Gmail has not confirmed the attachment update. Check Drafts.');
+        complete(op, current);
+      }
+      return gmailLinks(session.email, op.data.messageId);
+    }),
+  };
+}

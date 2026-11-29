@@ -1,0 +1,6 @@
+# Keep the static production site exactly as before: the V2 server, the Apps Script
+# version and the demo are not static pages and must not be published with it.
+v2/
+apps-script/
+demo/
+.claude/

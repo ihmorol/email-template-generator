@@ -1,0 +1,6 @@
+.gstack/
+.mimosa/
+node_modules/
+*.sqlite*
+.env*
+!.env.example
