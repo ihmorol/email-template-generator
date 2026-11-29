@@ -163,3 +163,9 @@ test('time templates are validated, deduplicated, kept after reopening and remov
   store.deleteTemplate(id);
   assert.deepEqual(store.templates().map(x => x.kind), ['test']);
 });
+
+test('the database file uses WAL with a busy timeout, and answers a health check', t => {
+  const { store } = fixture(t);
+  assert.equal(store.healthy(), true);
+  assert.deepEqual(store.pragmas(), { journal_mode: 'wal', busy_timeout: 5000, foreign_keys: 1 });
+});

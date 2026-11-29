@@ -77,6 +77,7 @@ export async function createApp({origin, auth, gmail, zoom, store}) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
+    if (origin.startsWith('https://')) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://gmail.googleapis.com https://www.googleapis.com; frame-src 'self' about:; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://accounts.google.com");
     try {
       const path = req.url.split('?')[0];
@@ -86,6 +87,7 @@ export async function createApp({origin, auth, gmail, zoom, store}) {
       if (req.method === 'GET' && path === '/v2/auth/callback') return await auth.callback(req, res);
       if (req.method === 'POST' && path === '/v2/auth/logout') return await auth.logout(req, res);
       if (req.method === 'GET' && path === '/v2') return redirect(res, '/v2/');
+      if (req.method === 'GET' && path === '/v2/health') { const ok = store.healthy(); return json(res, ok ? 200 : 503, {ok}); }
       if (req.method === 'GET' && /^\/v2\/assets\/(live|recorded|reminder|resources|noclass|notice|test)\.jpg$/.test(path)) {
         const bytes = await readFile(bannerPath(path.slice(11, -4)));
         res.writeHead(200, {'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400'}); return res.end(bytes);
@@ -143,5 +145,12 @@ async function start() {
   app.on('close', () => store.close());
   const port = Number(e.PORT || 3000);
   app.listen(port, e.LISTEN_HOST || '127.0.0.1', () => console.log('Class mail V2 listening on port ' + port));
+  // On deploy or restart, finish in-flight requests (a draft being made) before closing the database.
+  const stop = () => {
+    console.log('Stopping: finishing open requests');
+    app.close(); app.closeIdleConnections();
+    setTimeout(() => process.exit(0), 10_000).unref();
+  };
+  process.once('SIGTERM', stop); process.once('SIGINT', stop);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) start().catch(e => { console.error(e.message); process.exitCode = 1; });

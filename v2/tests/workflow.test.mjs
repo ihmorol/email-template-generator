@@ -122,4 +122,16 @@ test('HTTP boundary isolates V2, protects RPCs and serves only public banners to
   assert.equal(thumb.headers.get('content-type'), 'image/jpeg'); assert.equal(await thumb.text(), 'jpeg');
   assert.equal((await fetch(base + '/v2/thumb/file-2.jpg', {headers: {cookie: 'fixture=owner'}})).status, 404);
   assert.equal((await get('/v2/thumb/file-1.jpg')).status, 401);
+  // Uptime checks need no session and learn nothing private.
+  const health = await get('/v2/health');
+  assert.equal(health.status, 200); assert.deepEqual(await health.json(), {ok: true});
+  assert.equal(health.headers.get('strict-transport-security'), 'max-age=31536000');
+});
+
+test('HSTS is sent only when V2 runs on HTTPS', async t => {
+  const app = await createApp({...fixture(t), origin: 'http://localhost:3000', auth: {session: () => null}});
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const res = await fetch('http://127.0.0.1:' + app.address().port + '/v2/health');
+  assert.equal(res.status, 200); assert.equal(res.headers.get('strict-transport-security'), null);
 });
