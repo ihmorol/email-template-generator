@@ -59,7 +59,9 @@ function journalJson(data) {
 
 // The server supplies a filename on private persistent storage outside the web root.
 export function createStore(filename) {
-  const db = new DatabaseSync(filename, { enableForeignKeyConstraints: true });
+  const db = new DatabaseSync(filename, { enableForeignKeyConstraints: true, timeout: 5000 });
+  // WAL keeps reads working during a write and survives a crash mid-write.
+  db.exec('PRAGMA journal_mode = WAL');
   const sql = statement => db.prepare(statement);
   function transaction(action, write = true) {
     db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
@@ -218,5 +220,7 @@ export function createStore(filename) {
     batchName: id => sql('SELECT name FROM batches WHERE id = ? AND name_key IS NOT NULL').get(id)?.name ?? null,
     recipients: name => JSON.parse(batch(name)?.emails ?? '[]'),
     close: () => db.close(),
+    healthy: () => sql('SELECT 1 AS ok').get().ok === 1,
+    pragmas: () => Object.fromEntries(['journal_mode', 'busy_timeout', 'foreign_keys'].map(p => [p, Object.values(sql('PRAGMA ' + p).get())[0]])),
   };
 }
