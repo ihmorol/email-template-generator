@@ -16,6 +16,9 @@ const gmailLinks = (email, id) => {
 
 function validateForm(form) {
   if (!form || typeof form !== 'object' || Array.isArray(form) || typeof form.batch !== 'string') throw new Error('Pick a batch first.');
+  // One email can go to several batches: form.batch is the main one, form.also the others (up to 10 in all).
+  const also = form.also ?? [];
+  if (!Array.isArray(also) || also.length > 9 || also.some(n => typeof n !== 'string' || n.length > 256)) throw new Error('Pick up to 10 batches.');
   const files = form.files ?? [];
   if (!Array.isArray(files) || files.length > 15 || (files.length && form.type !== 'resources')) throw new Error('Choose up to 15 files for a resource email.');
   let total = 0;
@@ -43,9 +46,26 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
   const ZOOM_UNSURE = 'Zoom didn’t confirm the meeting. Look in your Zoom meetings: if it is there, paste its invitation instead. If not, press Make a new draft.';
   const GMAIL_UNSURE = 'Gmail didn’t confirm this draft. Look in Gmail Drafts: if the email is there, use it. If not, press Make a new draft.';
   const options = form => ({classes: store.classes(form.batch), bannerBase: assetBase});
-  function roster(name) {
-    const to = store.recipients(name);
+  // The chosen batches in order, each once (by the store's own identity); every one must still exist.
+  function batchNames(form) {
+    const seen = new Set(), names = [];
+    for (const name of [form.batch, ...(form.also ?? [])]) {
+      const id = name.trim() ? store.batchId(name) : null;
+      if (id == null) throw new Error(names.length ? `The batch "${name}" no longer exists. Reload the page.` : 'Pick a batch first.');
+      if (seen.has(id)) continue;
+      seen.add(id); names.push(name);
+    }
+    return names;
+  }
+  // Every student of the chosen batches, each address once.
+  function roster(names) {
+    const seen = new Set(), to = [];
+    for (const name of names) for (const email of store.recipients(name)) {
+      const key = email.toLowerCase();
+      if (!seen.has(key)) { seen.add(key); to.push(email); }
+    }
     if (!to.length) throw new Error('Add student emails to the batch first.');
+    if (to.length > 499) throw new Error(`These batches have ${to.length} students. Gmail allows 499 in one email, so choose fewer batches.`);
     return to;
   }
   const kit = (m, to) => ({subject: m.subject, html: m.copyHtml, text: m.text, emails: to});
@@ -54,8 +74,14 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
     return {count: d.recipients.length, subject: m.subject, zoom: !!d.meeting, html: m.copyHtml, copy: kit(m, d.recipients), ...gmailLinks(email, d.messageId)};
   }
   function complete(op, messageId) {
-    const d = op.data, name = store.batchName(d.batchId);
-    if (name) store.recordClass(name, {...d.mail.history, ID: op.id, Students: d.recipients.length, 'Sent at': d.created});
+    const d = op.data, ids = d.batchIds ?? [d.batchId];
+    // The class goes into every chosen batch's history, with that batch's own student count. The main batch keeps
+    // the operation ID (reminders and stats look it up); the others get a suffix, since class IDs are unique.
+    ids.forEach((batchId, i) => {
+      const name = store.batchName(batchId);
+      if (name) store.recordClass(name, {...d.mail.history, ID: i ? op.id + '#' + (i + 1) : op.id,
+        Students: ids.length > 1 ? store.recipients(name).length : d.recipients.length, 'Sent at': d.created});
+    });
     d.messageId = messageId;
     store.saveOperation(op.id, op.fingerprint, 'complete', d);
     op.state = 'complete';
@@ -66,11 +92,10 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
     let op = store.getOperation(id);
     if (op && op.fingerprint !== fingerprint) throw new Error('The form changed. Start a new draft.');
     if (!op) {
-      const recipients = roster(form.batch), batchId = store.batchId(form.batch);
-      if (recipients.length > 499) throw new Error('Split this batch into groups of at most 499 BCC recipients.');
+      const names = batchNames(form), recipients = roster(names), batchIds = names.map(n => store.batchId(n));
       // Validate everything before creating an external meeting or draft.
       await mail.buildMail(form, options(form));
-      op = {id, fingerprint, state: 'new', data: {batchId, recipients, created: new Date(Date.now() + 360 * 60000).toISOString().slice(0, 16).replace('T', ' ')}};
+      op = {id, fingerprint, state: 'new', data: {batchId: batchIds[0], batchIds, recipients, created: new Date(Date.now() + 360 * 60000).toISOString().slice(0, 16).replace('T', ' ')}};
     }
     const d = op.data;
     const save = state => { store.saveOperation(id, fingerprint, state, d); op.state = state; };
@@ -126,7 +151,7 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
     },
     async preview(form) {
       validateForm(form);
-      const to = roster(form.batch), m = await mail.buildMail(form, options(form));
+      const to = roster(batchNames(form)), m = await mail.buildMail(form, options(form));
       return {count: to.length, html: m.html, subject: m.subject, copy: automatic(form) ? null : kit(m, to)};
     },
     prepareDraft: (id, form, session) => exclusive(id, () => prepare(id, form, session)),

@@ -162,3 +162,45 @@ test('HSTS is sent only when V2 runs on HTTPS', async t => {
   const res = await fetch('http://127.0.0.1:' + app.address().port + '/v2/health');
   assert.equal(res.status, 200); assert.equal(res.headers.get('strict-transport-security'), null);
 });
+
+// ---- one email for several batches ----
+function several(t) {
+  const deps = fixture(t);
+  deps.store.saveBatch('', 'Evening', 'Student@example.com, evening@example.com');
+  deps.store.saveBatch('', 'Weekend', 'weekend@example.com');
+  const seen = [];
+  deps.gmail.draft = async (token, payload) => { seen.push(payload.recipients); return {id: 'draft1', messageId: 'a1'}; };
+  return {...deps, seen};
+}
+
+test('several batches: one meeting and one draft for all students, each address once', async t => {
+  const {workflow, store, calls, seen} = several(t), id = randomUUID();
+  const form = {...live, also: ['Evening', 'weekend', 'Evening']}; // repeats and other letter case are ignored
+  assert.equal((await workflow.preview(form)).count, 3);
+  await workflow.prepareDraft(id, form, session);
+  assert.equal(calls.meetings, 1);
+  assert.deepEqual(seen, [['student@example.com', 'evening@example.com', 'weekend@example.com']]); // Student@ = student@
+  // The class is in every batch's history, with that batch's own student count.
+  for (const [name, students] of [['IELTS', '1'], ['Evening', '2'], ['Weekend', '1']]) {
+    const rows = store.classes(name);
+    assert.equal(rows.length, 1, name); assert.equal(rows[0].Students, students, name); assert.equal(rows[0].Type, 'live');
+  }
+  assert.equal(new Set(['IELTS', 'Evening', 'Weekend'].map(n => store.classes(n)[0].ID)).size, 3);
+  assert.equal(store.classes('IELTS')[0].ID, id);
+});
+
+test('several batches: unknown or too many batches are refused before Zoom or Gmail is touched', async t => {
+  const {workflow, calls} = several(t);
+  await assert.rejects(workflow.prepareDraft(randomUUID(), {...live, also: ['Nope']}, session), /batch "Nope" no longer exists/);
+  await assert.rejects(workflow.prepareDraft(randomUUID(), {...live, also: Array.from({length: 10}, (_, i) => 'B' + i)}, session), /up to 10 batches/);
+  await assert.rejects(workflow.prepareDraft(randomUUID(), {...live, also: 'Evening'}, session), /up to 10 batches/);
+  await assert.rejects(workflow.prepareDraft(randomUUID(), {...live, also: [{}]}, session), /up to 10 batches/);
+  assert.equal(calls.meetings, 0); assert.equal(calls.drafts, 0);
+});
+
+test('several batches: the 499 BCC limit counts all of them together', async t => {
+  const {workflow, store} = several(t);
+  store.saveBatch('', 'Big A', Array.from({length: 300}, (_, i) => `a${i}@example.com`).join(','));
+  store.saveBatch('', 'Big B', Array.from({length: 300}, (_, i) => `b${i}@example.com`).join(','));
+  await assert.rejects(workflow.prepareDraft(randomUUID(), {...live, batch: 'Big A', also: ['Big B']}, session), /499/);
+});

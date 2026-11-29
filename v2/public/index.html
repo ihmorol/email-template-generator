@@ -298,6 +298,9 @@ body:has(dialog[open]){overflow:hidden}
 @media (prefers-reduced-motion:reduce){.progress li.doing::before{animation:none;border-right-color:var(--brand)}}
 .ready{text-align:left}
 .lockwarn{color:var(--warn);font-weight:600}
+.locktip{display:grid;gap:4px;margin:0 0 16px;padding:14px 16px;border-radius:14px;background:var(--warn-soft);color:var(--warn);font-size:14px;line-height:1.5}
+.locktip b{font-weight:600}
+.locktip > b{font-size:15px}
 .ready-mark{display:grid;place-items:center;width:44px;height:44px;margin-bottom:12px;border-radius:22px;background:var(--ok-soft);color:var(--ok)}
 .ready-mark .ico{width:22px;height:22px;stroke-width:2.25}
 .ready-text{color:var(--ink2);margin:-4px 0 12px}
@@ -341,7 +344,7 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
   <!-- SEND -->
   <section id="send">
     <div class="card">
-      <label class="field" id="batchLabel">Batch</label>
+      <div class="labelrow"><span class="field" id="batchLabel">Batch</span><button class="link" id="multiToggle" type="button" aria-pressed="false">Add more batches</button></div>
       <input type="search" id="batchSearch" class="search" placeholder="Search batches" aria-label="Search batches" hidden>
       <div class="chips" id="chips" role="radiogroup" aria-labelledby="batchLabel"></div>
       <p class="hint" id="chipsHint" hidden></p>
@@ -463,6 +466,11 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
       <h2 id="readyTitle">Email ready in Gmail</h2>
       <p class="ready-text" id="readyText"></p>
       <ol class="steps single"><li>Review the draft and its recipients in Gmail. Press <b>Send</b> when you are ready.</li></ol>
+      <!-- Gmail offers no way for apps to set confidential mode, so the teacher sets it in the draft. -->
+      <div class="locktip" id="lockTip" hidden>
+        <b>Lock this recording for 1 month before you send</b>
+        <span>In the Gmail draft, turn on <b>Confidential mode</b> (the lock icon at the bottom on a computer; ⋮ › Confidential mode on a phone) and choose <b>Expires in 1 month</b>. Students cannot forward, copy or download it, and it stops opening after a month.</span>
+      </div>
       <a class="link" id="readyWeb" target="_blank" rel="noopener noreferrer">Open Gmail Drafts instead</a>
       <button class="link" id="anotherEmail">Make another email</button>
     </div>
