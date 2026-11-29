@@ -113,11 +113,14 @@ export async function buildMime({owner, recipients, subject, text, html, bannerB
     `Bcc: ${bcc}`, `Subject: ${subjectHeader(subject)}`, 'MIME-Version: 1.0'];
 
   if (!files || !Number.isSafeInteger(files.length) || files.length < 0 || files.length > MAX_FILES) throw new RangeError('Choose at most 15 files.');
-  const banner = bannerBytes instanceof ArrayBuffer ? new Uint8Array(bannerBytes) : bannerBytes;
-  if (!(banner instanceof Uint8Array) || !banner.length) throw new TypeError('The email needs banner image bytes.');
-  checkBodySize(banner.length, MAX_BODY_BYTES);
-  const plain = bodyBytes(text, MAX_BODY_BYTES - banner.length);
-  const rich = bodyBytes(html, MAX_BODY_BYTES - banner.length - plain.length);
+  // An embedded banner is optional: drafts now link it from a public address, because Gmail turns embedded
+  // images into links to the sender's own mailbox, which recipients cannot open.
+  const banner = bannerBytes == null ? null : bannerBytes instanceof ArrayBuffer ? new Uint8Array(bannerBytes) : bannerBytes;
+  if (banner && (!(banner instanceof Uint8Array) || !banner.length)) throw new TypeError('The email needs banner image bytes.');
+  const bannerSize = banner ? banner.length : 0;
+  checkBodySize(bannerSize, MAX_BODY_BYTES);
+  const plain = bodyBytes(text, MAX_BODY_BYTES - bannerSize);
+  const rich = bodyBytes(html, MAX_BODY_BYTES - bannerSize - plain.length);
   // Snapshot FileList/array without modifying the selection, and check *all* sizes before reading files.
   const attachments = [];
   let fileBudget = MAX_FILE_BYTES;
@@ -127,9 +130,10 @@ export async function buildMime({owner, recipients, subject, text, html, bannerB
     fileBudget -= info.size;
     attachments.push(info);
   }
-  const related = multipart('related', [leaf('text/html; charset=UTF-8', rich), leaf('image/jpeg', banner,
-    ['Content-ID: <banner>', 'Content-Disposition: inline; filename="banner.jpg"'])]);
-  const alternative = multipart('alternative', [leaf('text/plain; charset=UTF-8', plain), related]);
+  const htmlPart = leaf('text/html; charset=UTF-8', rich);
+  const body = banner ? multipart('related', [htmlPart, leaf('image/jpeg', banner,
+    ['Content-ID: <banner>', 'Content-Disposition: inline; filename="banner.jpg"'])]) : htmlPart;
+  const alternative = multipart('alternative', [leaf('text/plain; charset=UTF-8', plain), body]);
   let entity = alternative;
   if (attachments.length) {
     const parts = [alternative];

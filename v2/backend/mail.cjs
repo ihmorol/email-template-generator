@@ -122,10 +122,21 @@ function pasted(form, live) {
   const title = field(form.title, 'title', 256) || p.topic || (live ? 'IELTS live class' : 'IELTS class recording');
   return {
     d: { title, time: p.time, link: p.link, passcode: p.passcode, meetingId: live && p.meetingId,
-      button: live ? 'Join the class' : 'Watch the recording', inSubject: live && p.time },
+      button: live ? 'Join the class' : 'Watch the recording', subjectParts: [clip_(title)],
+      preview: live ? title + (p.time ? ' · ' + p.time : '') + '. Join the live class on Zoom from this email.' : 'The recording of ' + title + ' is ready. Watch it any time from this email.' },
     log: live ? { 'Meeting ID': p.meetingId.replace(/\D/g, ''), Link: p.link, Passcode: p.passcode } : { Link: p.link },
   };
 }
+
+const PHONE_CSS_ = '@media only screen and (max-width:480px){' +
+  '.w-mid,.w-side{display:block!important;width:100%!important}' +
+  '.w-side{padding:10px 0 0!important;text-align:left!important}' +
+  '.e-title{font-size:21px!important}.w-big{font-size:26px!important}.c-val{font-size:15px!important;letter-spacing:0!important}}';
+const PHONE_STYLE_ = '<style>' + PHONE_CSS_ + '</style>';
+const EMAIL_DOC_ = body => '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+  PHONE_STYLE_ + '</head><body style="margin:0;padding:0">' + body + '</body></html>';
+const longText_ = m => (m >= 60 ? Math.floor(m / 60) + ' h' : '') + (m >= 60 && m % 60 ? ' ' : '') + (m % 60 ? m % 60 + ' min' : '');
+const lower_ = s => s.charAt(0).toLowerCase() + s.slice(1);
 
 async function timedMail(form, ctx, test) {
   const typed = field(form.title, 'title', 256);
@@ -139,7 +150,9 @@ async function timedMail(form, ctx, test) {
     : { link: requireUrl(form.testLink, 'test link'), id: '', meetingId: '', passcode: '' };
   const time = whenText_(start);
   return {
-    d: { title, time: rangeText_(start, minutes), when: { start, minutes }, inSubject: time, link: m.link, subject: !typed && title + ' | ' + time,
+    d: { title, time: rangeText_(start, minutes), when: { start, minutes }, subjectParts: [typed && clip_(typed), shortWhen_(start)], link: m.link,
+      preview: title + ' · ' + rangeText_(start, minutes).replace(/^(\w{3}), /, '$1 ').replace(' · ', ', ').replace(' (Bangladesh time)', '') + '. ' +
+        (!test ? 'Join the live class on Zoom from this email.' : where === 'zoom' ? 'Join the test room from this email.' : 'Open the test from this email.'),
       meetingId: m.meetingId, passcode: m.passcode, checklist: test && TEST_CHECKLIST,
       button: !test ? 'Join the class' : where === 'zoom' ? 'Join the test room' : 'Open the test' },
     log: { Start: start, 'Planned min': minutes, 'Meeting ID': m.id, Link: ctx.real || where === 'link' ? m.link : '', Passcode: ctx.real ? m.passcode : '' },
@@ -153,7 +166,8 @@ function recorded(form) {
   const start = r.start == null || r.start === '' ? '' : dateField(r.start, true);
   const minutes = r.minutes == null || r.minutes === '' ? '' : integer(r.minutes, 'recording minutes', 0, 7 * 24 * 60);
   return {
-    d: { title, time: start && whenText_(start), when: start ? { start, minutes, recorded: true } : undefined, link, passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
+    d: { title, time: minutes ? longText_(minutes) : '', link,
+      preview: 'The recording of ' + title + ' is ready' + (minutes ? ' (' + longText_(minutes) + ')' : '') + '. Watch it any time from this email.', passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
     log: { Start: start, 'Planned min': minutes, 'Actual min': minutes, Link: link },
   };
 }
@@ -170,7 +184,8 @@ function reminder(form, { classes, batch }) {
   const meetingId = Number.isSafeInteger(c['Meeting ID']) ? String(c['Meeting ID']) : c['Meeting ID'];
   return {
     d: { title, time: whenText_(start), when: { start, minutes: mins }, note: startsText_(start, true), link, meetingId: fmtId_(field(meetingId, 'meeting ID', 64)), passcode: field(c.Passcode, 'passcode', 256),
-      button: c.Type === 'test' ? 'Open the test' : 'Join the class', subject: 'Reminder: ' + title + ' ' + lead.charAt(0).toLowerCase() + lead.slice(1) },
+      button: c.Type === 'test' ? 'Open the test' : 'Join the class', subjectParts: [clip_(title), relWhen_(start)],
+      preview: title + ' ' + lower_(lead) + (/Join now$/.test(lead) ? '.' : '. Join from this email.') },
     log: { Link: link, Note: id },
   };
 }
@@ -208,20 +223,23 @@ function resources(form) {
   }
   if (!items.length) throw new Error('Add a file or a link.');
   return {
-    d: { title, message: field(form.note, 'note', 8192, { multiline: true }), items, link: items.length === 1 ? items[0].open : '' },
+    d: { title, subjectParts: [clip_(title)], message: field(form.note, 'note', 8192, { multiline: true }), items,
+      preview: title + ': ' + [[files.length, 'file'], [links.length, 'link']].filter(([n]) => n).map(([n, w]) => n + ' ' + w + (n === 1 ? '' : 's')).join(' and ') + ' to study. Open this email to get them.', link: items.length === 1 ? items[0].open : '' },
     log: { Link: items.find(i => i.open)?.open || '', Note: items.map(i => i.name).join(', ') },
   };
 }
 
+const REASONS_ = ['Holiday', 'Eid holiday', 'Exam week', 'Break', 'Teacher unwell', 'Internet or power issue', 'Class cancelled'];
 function noClass(form) {
   const from = dateField(form.from), back = dateField(form.back);
   if (back <= from) throw new Error('Classes must start again after the day off.');
   const last = addDays_(back, -1);
   const off = last === from ? 'on ' + dayText_(from) : 'from ' + dayText_(from) + ' to ' + dayText_(last);
   const reason = field(form.reason, 'reason', 32);
-  if (!['', 'Holiday', 'Break', 'Class cancelled'].includes(reason)) throw new Error('Invalid day-off reason.');
+  if (!['', ...REASONS_].includes(reason)) throw new Error('Invalid day-off reason.');
   return {
-    d: { title: 'No class ' + off, time: reason, when: { back, from }, note: 'Classes start again on ' + dayText_(back), message: field(form.note, 'note', 8192, { multiline: true }) },
+    d: { preview: 'No class ' + (last === from ? 'on ' + dayShort_(from) : dayShort_(from) + ' – ' + dayShort_(last)) + (reason ? ' (' + reason + ')' : '') + '. Classes start again on ' + dayShort_(back) + '.',
+      title: 'No class ' + off, subjectParts: [last === from ? dayShort_(from) : dayShort_(from) + ' – ' + dayShort_(last), reason], time: reason, when: { back, from }, note: 'Classes start again on ' + dayText_(back), message: field(form.note, 'note', 8192, { multiline: true }) },
     log: { Start: from + 'T00:00', Note: 'back ' + back },
   };
 }
@@ -234,7 +252,8 @@ const MAKERS_ = {
   message(f) {
     const title = field(f.title, 'message title', 256, { required: true });
     const message = field(f.message, 'message', 16_384, { required: true, multiline: true });
-    return { d: { title, message }, log: { Note: message.slice(0, 200) } };
+    const line = message.replace(/\s+/g, ' ').trim();
+    return { d: { title, message, subjectParts: [clip_(title)], preview: title + ': ' + (line.length > 140 ? clip_(line, 140) : line) }, log: { Note: message.slice(0, 200) } };
   },
 };
 
@@ -253,8 +272,9 @@ async function buildMail(form, { real = false, classes = [], createMeeting = nul
   d.kind = kind;
   d.tip = tip;
   return {
-    subject: d.subject || KINDS[kind].subject + d.title + (d.inSubject ? ' | ' + d.inSubject : ''),
-    html: themed_(emailHtml_(d, real ? 'cid:banner' : urls.preview), theme), text: plainText_(d), copyHtml: themed_(emailHtml_(d, urls.copy), theme),
+    subject: [KINDS[kind].subject, ...(d.subjectParts || [clip_(d.title)])].filter(Boolean).join(' · '),
+    // The page's preview uses this site's copy; real drafts and "Copy the email" use the public address.
+    html: real ? EMAIL_DOC_(themed_(emailHtml_(d, urls.copy), theme)) : PHONE_STYLE_ + themed_(emailHtml_(d, ASSETS + banner + '.jpg'), theme), text: plainText_(d), copyHtml: themed_(emailHtml_(d, urls.copy), theme),
     kind, banner, history: { Batch: batch, Type: kind, Title: d.title, ...log },
   };
 }
@@ -263,13 +283,13 @@ async function buildMail(form, { real = false, classes = [], createMeeting = nul
 const UTC_OFFSET_MIN = 360; // Bangladesh is UTC+6 all year
 
 const KINDS = {
-  live: { label: 'Live class', dot: '#16A34A', banner: 'live', subject: 'Live class: ' },
-  recorded: { label: 'Class recording', dot: '#B5660A', banner: 'recorded', subject: 'Class recording: ' },
-  reminder: { label: 'Class reminder', dot: '#0D9488', banner: 'reminder', subject: 'Reminder: ' },
-  test: { label: 'Mock test', dot: '#7C3AED', banner: 'test', subject: 'Mock test: ' },
-  resources: { label: 'Class resources', dot: '#2563EB', banner: 'resources', subject: 'Resources: ' },
-  noclass: { label: 'No class', dot: '#64748B', banner: 'noclass', subject: '' },
-  message: { label: 'Notice', dot: '#DB2777', banner: 'notice', subject: '' },
+  live: { label: 'Live class', dot: '#16A34A', banner: 'live', subject: 'Live class' },
+  recorded: { label: 'Class recording', dot: '#B5660A', banner: 'recorded', subject: 'Recording' },
+  reminder: { label: 'Class reminder', dot: '#0D9488', banner: 'reminder', subject: 'Reminder' },
+  test: { label: 'Mock test', dot: '#7C3AED', banner: 'test', subject: 'Mock test' },
+  resources: { label: 'Class resources', dot: '#2563EB', banner: 'resources', subject: 'Resources' },
+  noclass: { label: 'No class', dot: '#64748B', banner: 'noclass', subject: 'No class' },
+  message: { label: 'Notice', dot: '#DB2777', banner: 'notice', subject: 'Notice' },
 };
 
 // Longer endings first so "com" wins over "co", "info" over "in", "dev" over "de".
@@ -305,6 +325,20 @@ function today_() {
 }
 
 // "2026-11-27T20:00" -> "Fri, 27 Nov 2026, 8:00 PM (Bangladesh time)"; short: "Fri, 27 Nov, 8:00 PM"
+// Subject helpers. A long title is cut at a word, so the inbox line stays readable.
+function clip_(t, n = 60) {
+  if (!t || t.length <= n) return t;
+  const cut = t.slice(0, n + 1), at = cut.lastIndexOf(' '); // +1: a word ending exactly at n still fits
+  return (at > n / 2 ? cut.slice(0, at) : cut.slice(0, n)).replace(/[\s,.;:–-]+$/, '') + '…';
+}
+const shortWhen_ = start => whenText_(start, true).replace(/^(\w{3}), /, '$1 '); // "Sun 1 Dec, 8:00 PM"
+const dayShort_ = ymd => dayText_(ymd).replace(/^(\w{3}), /, '$1 '); // "Tue 1 Dec"
+function relWhen_(start) {
+  const day = start.slice(0, 10), clock = whenText_(start, true).split(', ').pop(), today = today_();
+  if (epochOfLocal_(start) <= Date.now()) return 'now';
+  return day === today ? 'today, ' + clock : day === addDays_(today, 1) ? 'tomorrow, ' + clock : shortWhen_(start);
+}
+
 function whenText_(s, short) {
   const [y, mo, d, h, mi] = s.split(/[-T:]/).map(Number);
   const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(y, mo - 1, d)).getUTCDay()];
@@ -398,7 +432,7 @@ function sampleEmail(kind, theme) {
   const codes = { link: 'https://zoom.us', meetingId: '••• •••• ••••', passcode: '••••••' };
   const d = {
     live: Object.assign({ title: 'Your class title', time: whenText_(t), when: { start: t, minutes: 90 }, button: 'Join the class' }, codes),
-    recorded: { title: 'Your recording title', when: { start: addDays_(t.slice(0, 10), -2) + 'T20:00', minutes: 90, recorded: true }, link: 'https://zoom.us', passcode: '••••••', button: 'Watch the recording' },
+    recorded: { title: 'Your recording title', time: '1 h 30 min', link: 'https://zoom.us', passcode: '••••••', button: 'Watch the recording' },
     reminder: Object.assign({ title: 'Your class title', time: whenText_(t), when: { start: t, minutes: 90 }, note: 'Starts tomorrow', button: 'Join the class' }, codes),
     test: Object.assign({ title: 'Your test title', time: whenText_(t) + ' · 2 h 45 min', when: { start: t, minutes: 165 }, button: 'Join the test room', checklist: TEST_CHECKLIST }, codes),
     resources: { title: 'Your resources title', message: 'Your note to students', items: [
@@ -409,7 +443,7 @@ function sampleEmail(kind, theme) {
   }[kind];
   d.kind = kind;
   d.tip = kind === 'message' ? '' : DEFAULT_TIP;
-  return themed_(emailHtml_(d, ASSETS + KINDS[kind].banner + '.jpg'), theme);
+  return PHONE_STYLE_ + themed_(emailHtml_(d, ASSETS + KINDS[kind].banner + '.jpg'), theme);
 }
 
 // Inline styles only (Gmail drops most <style> rules) and email-safe tables.
@@ -438,21 +472,22 @@ function whenBlock_(w, font) {
       '<tr><td style="padding:5px 0;border-radius:13px 13px 0 0;background:#0A1226;color:#FFFFFF;font-size:12px;font-weight:600;letter-spacing:0.04em">' + MONTHS_[mo - 1] + '</td></tr>' +
       '<tr><td style="padding:7px 0 0;color:#0A1226;font-size:26px;line-height:1;font-weight:700">' + day + '</td></tr>' +
       '<tr><td style="padding:4px 0 8px;color:#5B6478;font-size:12px;font-weight:600">' + weekday.slice(0, 3) + '</td></tr></table></td>' +
-    '<td valign="middle" style="padding-left:16px">' +
-      '<div style="color:#0A1226;font-size:' + (w.back ? 20 : 30) + 'px;line-height:1.15;font-weight:700;letter-spacing:-0.02em">' + big + '</div>' +
+    '<td valign="middle" style="padding-left:16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>' +
+    '<td class="w-mid" valign="middle">' +
+      '<div class="w-big" style="color:#0A1226;font-size:' + (w.back ? 20 : 30) + 'px;line-height:1.15;font-weight:700;letter-spacing:-0.02em' + (w.back ? '' : ';white-space:nowrap') + '">' + big + '</div>' +
       '<div style="margin-top:4px;color:#3B4660;font-size:15px">' + lines[0] + '</div>' +
-      (lines[1] ? '<div style="margin-top:2px;color:#5B6478;font-size:13px">' + lines[1] + '</div>' : '') + '</td>' +
-    (side ? '<td align="right" valign="middle" style="padding-left:12px;white-space:nowrap;text-align:right">' +
+      (lines[1] ? '<div style="margin-top:2px;color:#5B6478;font-size:13px;white-space:nowrap">' + lines[1] + '</div>' : '') + '</td>' +
+    (side ? '<td class="w-side" align="right" valign="middle" style="padding-left:12px;white-space:nowrap;text-align:right">' +
       '<div style="color:#0A1226;font-size:17px;line-height:1.2;font-weight:700">' + side[0] + '</div>' +
       '<div style="margin-top:2px;color:#5B6478;font-size:13px">' + side[1] + '</div></td>' : '') +
-  '</tr></table>';
+  '</tr></table></td></tr></table>';
 }
 
 // Dark theme: the same design on a dark card. Only colours inside the email's own style attributes change;
 // the teacher's words are escaped text and never sit in one. The blue button and kind dots stay as they are.
 const DARK_ = {
-  color: { '#0A1226': '#EEF1F8', '#3B4660': '#C3CADB', '#5B6478': '#98A1B6', '#1D4ED8': '#9DB8FF', '#B5660A': '#F0A85A' },
-  background: { '#FFFFFF': '#151C2E', '#F4F6FB': '#0D1322', '#EAF0FF': '#1B2847', '#0A1226': '#2B3A5C' },
+  color: { '#92400E': '#F5C27A', '#0A1226': '#EEF1F8', '#3B4660': '#C3CADB', '#5B6478': '#98A1B6', '#1D4ED8': '#9DB8FF', '#B5660A': '#F0A85A' },
+  background: { '#FEF3E2': '#3A2A12', '#FFFFFF': '#151C2E', '#F4F6FB': '#0D1322', '#EAF0FF': '#1B2847', '#0A1226': '#2B3A5C' },
   border: { '#E6E9F0': '#27314A' },
 };
 function themed_(html, theme) {
@@ -469,8 +504,8 @@ function emailHtml_(d, img) {
   const mono = "SFMono-Regular,Consolas,'Liberation Mono',Menlo,monospace";
   const table = (style, inner) => '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"' + (style ? ' style="' + style + '"' : '') + '>' + inner + '</table>';
   const code = (label, value) => value
-    ? '<tr><td style="padding:6px 0;color:#5B6478;font-size:14px">' + label + '</td>' +
-      '<td align="right" style="padding:6px 0;color:#0A1226;font-size:17px;font-weight:600;font-family:' + mono + ';letter-spacing:0.02em">' + esc_(value) + '</td></tr>'
+    ? '<tr><td style="padding:6px 12px 6px 0;color:#5B6478;font-size:14px;white-space:nowrap">' + label + '</td>' +
+      '<td class="c-val" align="right" style="padding:6px 0;color:#0A1226;font-size:17px;font-weight:600;font-family:' + mono + ';letter-spacing:0.02em">' + esc_(value) + '</td></tr>'
     : '';
   const pill = href => '<a href="' + esc_(href) + '" style="display:inline-block;margin:0 8px 0 0;padding:9px 18px;border-radius:999px;font-size:14px;font-weight:600;text-decoration:none;' +
     'background:#2563EB;color:#FFFFFF">Open</a>';
@@ -484,16 +519,18 @@ function emailHtml_(d, img) {
   const whole = Boolean(d.button && d.link);
   const head = img ? '<img src="' + esc_(img) + '" width="560" alt="' + k.label + ', Rimons IELTS" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:20px 20px 0 0">' : '';
   return '' +
+'<div data-preview style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:transparent;opacity:0">' + esc_(d.preview || d.title) + '</div>' +
+'<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">' + '&#847;&zwnj;&nbsp;'.repeat(90) + '</div>' +
 '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F6FB;font-family:' + font + '">' +
 '<tr><td align="center" style="padding:16px 8px">' +
 '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">' +
 '<tr><td style="background:#FFFFFF;border-radius:20px;box-shadow:0 1px 2px rgba(10,18,38,0.06),0 8px 24px -8px rgba(10,18,38,0.12)">' +
 (whole ? '<a href="' + esc_(d.link) + '" style="display:block;text-decoration:none;color:inherit">' : '') + head +
 '<div style="padding:24px 20px">' +
-'<div style="font-size:24px;line-height:1.25;font-weight:700;color:#0A1226;letter-spacing:-0.02em">' + esc_(d.title) + '</div>' +
+'<div class="e-title" style="font-size:24px;line-height:1.25;font-weight:700;color:#0A1226;letter-spacing:-0.02em">' + esc_(d.title) + '</div>' +
 (d.when && d.title === k.label ? '' : '<div style="margin-top:8px;font-size:15px;color:#3B4660">' +
 '<span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:' + k.dot + ';margin-right:8px;vertical-align:1px"></span>' +
-(d.when ? k.label + (d.when.back && d.time ? ' &middot; ' + esc_(d.time) : '') : d.title === k.label ? esc_(d.time || '') : k.label + (d.time ? ' &middot; ' + esc_(d.time) : '')) + '</div>') +
+(d.when ? k.label + (d.when.back && d.time ? ' <span data-reason style="display:inline-block;margin-left:6px;padding:2px 10px;border-radius:999px;background:#FEF3E2;color:#92400E;font-size:13px;font-weight:600;vertical-align:1px">' + esc_(d.time) + '</span>' : '') : d.title === k.label ? esc_(d.time || '') : k.label + (d.time ? ' &middot; ' + esc_(d.time) : '')) + '</div>') +
 (d.when ? whenBlock_(d.when, font) : '') +
 (d.note && !d.when?.back ? '<div style="margin-top:16px;padding:12px 16px;border-radius:12px;background:#EAF0FF;color:#1D4ED8;font-size:16px;font-weight:600">' + esc_(d.note) + '</div>' : '') +
 (d.message ? '<div style="margin-top:16px;font-size:16px;line-height:1.6;color:#0A1226">' + richText_(d.message) + '</div>' : '') +

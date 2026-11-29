@@ -184,6 +184,8 @@ details[open] summary::after{transform:rotate(225deg)}
 .ends b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 #quick{flex-wrap:nowrap;overflow:hidden}
 #quick .chip{flex:none;padding-inline:14px;font-variant-numeric:tabular-nums}
+/* phones: the three start times share the row equally, so none is cut off */
+@media (max-width:479px){#quick .chip{flex:1 1 0;min-width:0;justify-content:center;padding-inline:6px}}
 .opt{font-weight:400;color:var(--muted)}
 .labelrow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
 .labelrow label.field{margin:0}
@@ -295,6 +297,7 @@ body:has(dialog[open]){overflow:hidden}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.progress li.doing::before{animation:none;border-right-color:var(--brand)}}
 .ready{text-align:left}
+.lockwarn{color:var(--warn);font-weight:600}
 .ready-mark{display:grid;place-items:center;width:44px;height:44px;margin-bottom:12px;border-radius:22px;background:var(--ok-soft);color:var(--ok)}
 .ready-mark .ico{width:22px;height:22px;stroke-width:2.25}
 .ready-text{color:var(--ink2);margin:-4px 0 12px}
@@ -411,8 +414,12 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
         <label class="field gap" id="reasonLabel">Reason <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
         <div class="chips" role="radiogroup" aria-labelledby="reasonLabel">
           <label class="chip"><input type="radio" name="reason" value="Holiday"><span>Holiday</span></label>
+          <label class="chip"><input type="radio" name="reason" value="Eid holiday"><span>Eid holiday</span></label>
+          <label class="chip"><input type="radio" name="reason" value="Exam week"><span>Exam week</span></label>
           <label class="chip"><input type="radio" name="reason" value="Break"><span>Break</span></label>
-          <label class="chip"><input type="radio" name="reason" value="Class cancelled"><span>Cancelled</span></label>
+          <label class="chip"><input type="radio" name="reason" value="Teacher unwell"><span>Teacher unwell</span></label>
+          <label class="chip"><input type="radio" name="reason" value="Internet or power issue"><span>Internet or power issue</span></label>
+          <label class="chip"><input type="radio" name="reason" value="Class cancelled"><span>Class cancelled</span></label>
         </div>
         <label class="field gap" for="breakNote">Note <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
         <textarea id="breakNote" class="short" placeholder="Enjoy the break. Revise the Reading lessons."></textarea>
@@ -441,7 +448,7 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
         <button class="link" id="backToPick">Pick from Zoom recordings instead</button>
       </div>
 
-      <div id="titleWrap" class="gap"><label class="field" for="title">Class title <span style="font-weight:400;color:var(--muted)">(optional)</span></label><input type="text" id="title" placeholder="Leave empty to use the recording's name"></div>
+      <div id="titleWrap" class="gap"><label class="field" for="title">Class title <span style="font-weight:400;color:var(--muted)">(optional)</span></label><input type="text" id="title" placeholder="Same as the recording"></div>
 
       <div class="state" id="state" role="status"></div>
       <a class="link" id="checkDrafts" target="_blank" rel="noopener noreferrer" hidden>Check Gmail Drafts</a>
@@ -455,9 +462,7 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
       <div class="ready-mark" id="readyMark"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div>
       <h2 id="readyTitle">Email ready in Gmail</h2>
       <p class="ready-text" id="readyText"></p>
-      <ol class="progress done" id="readyDone"></ol>
       <ol class="steps single"><li>Review the draft and its recipients in Gmail. Press <b>Send</b> when you are ready.</li></ol>
-      <a class="primary" id="readyOpen" target="_blank" rel="noopener noreferrer"><span id="readyOpenLabel">Open Gmail</span><span class="ring"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></a>
       <a class="link" id="readyWeb" target="_blank" rel="noopener noreferrer">Open Gmail Drafts instead</a>
       <button class="link" id="anotherEmail">Make another email</button>
     </div>
@@ -486,6 +491,7 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
     <div class="sendbar" id="sendBar" hidden>
       <!-- Live steps while the draft is made, read from the server's saved progress. -->
       <ol class="progress" id="progress" aria-live="polite" hidden></ol>
+      <a class="primary" id="readyOpen" target="_blank" rel="noopener noreferrer" hidden><span id="readyOpenLabel">Open the draft in Gmail</span><span class="ring"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></a>
       <button class="primary" id="sendBtn"><span id="sendLabel">Open in Gmail</span><span class="ring"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span></button>
     </div>
   </section>

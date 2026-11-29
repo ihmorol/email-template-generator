@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGmail } from '../backend/gmail.mjs';
+import { buildMime } from '../public/mime.mjs';
 import { uploadAttachments, validateUploadUrl } from '../public/attachments.mjs';
 
 const message = {
@@ -263,4 +264,11 @@ test('the session URL Gmail returns today, with session_crd, is accepted at both
   for (const bad of [real + '&session_crd=again', real + '&other=1', real.replace('session_crd=abc123', 'session_crd=')]) {
     assert.throws(() => validateUploadUrl(bad, 'r-123'), /valid draft upload session/);
   }
+});
+
+test('without banner bytes the draft has only the text and HTML bodies, nothing embedded', async () => {
+  const { bannerBytes, ...plain } = message;
+  const mime = await (await buildMime({ ...plain, html: '<p>Hi <img src="https://example.org/live.jpg"></p>' })).text();
+  assert.doesNotMatch(mime, /multipart\/related|Content-ID|image\/jpeg/);
+  assert.match(mime, /multipart\/alternative/);
 });

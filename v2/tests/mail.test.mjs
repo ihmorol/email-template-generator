@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises';
 import { buildMail, checkEmails, parseInvite, sampleEmail } from '../backend/mail.cjs';
 
 const batch = 'Writing Saturday';
+const visible = html => html.slice(html.indexOf('<table')); // after the hidden notification line
 const start = '2999-12-01T20:00';
 const auto = { batch, type: 'live', source: 'zoom', title: 'Class 2', start, minutes: '90' };
 const testRoom = { ...auto, type: 'test', where: 'zoom' };
@@ -52,10 +53,12 @@ for (const form of [auto, testRoom]) {
     assert.deepEqual(calls, [[form.title, start, 90]]);
     assert.equal(actual.kind, form.type);
     assert.equal(actual.banner, form.type);
-    assert.match(actual.html, /src="cid:banner"/);
+    // Real emails link the banner (the server passes a public HTTPS base); nothing is embedded.
+    assert.ok(actual.html.includes(`src="https://mail.example.org/v2/assets/${form.type}.jpg"`));
+    assert.doesNotMatch(actual.html, /cid:/);
     assert.match(actual.html, /pwd=x&amp;y=1/);
     assert.match(actual.text, /Passcode: ab<&/);
-    assert.equal(actual.subject, `${form.type === 'test' ? 'Mock test' : 'Live class'}: Class 2 | Sun, 1 Dec 2999, 8:00 PM (Bangladesh time)`);
+    assert.equal(actual.subject, `${form.type === 'test' ? 'Mock test' : 'Live class'} · Class 2 · Sun 1 Dec, 8:00 PM`);
     assert.deepEqual(actual.history, { Batch: batch, Type: form.type, Title: form.title,
       Start: start, 'Planned min': 90, 'Meeting ID': '84512349876', Link: meeting.join_url, Passcode: meeting.password });
     assert.deepEqual(JSON.parse(JSON.stringify(actual.history)), actual.history);
@@ -74,7 +77,7 @@ test('pasted live invites, pasted recordings, selected recordings and external t
   const rec = { title: 'Listening', link: 'https://zoom.us/rec/share/example', start: '2026-01-01T20:00', minutes: 88, passcode: 'listen' };
   const recording = await buildMail({ batch, type: 'recorded', source: 'zoom', rec }, opts);
   assert.equal(recording.history['Actual min'], 88);
-  assert.equal(recording.subject, 'Class recording: Listening');
+  assert.equal(recording.subject, 'Recording · Listening');
   assert.match(recording.text, /Watch the recording: https:\/\/zoom.us\/rec\/share\/example/);
   const external = await buildMail({ ...testRoom, where: 'link', testLink: 'http://example.org/mock' }, opts);
   assert.equal(external.history.Link, 'http://example.org/mock');
@@ -106,7 +109,7 @@ test('an untitled class or test is named by its kind, not by a batch counter', a
     const calls = [];
     const mail = await buildMail({ ...auto, type, title: '' }, { real: true, createMeeting: async (...a) => { calls.push(a); return meeting; } });
     assert.equal(mail.history.Title, name);
-    assert.equal(mail.subject, `${name} | Sun, 1 Dec 2999, 8:00 PM (Bangladesh time)`);
+    assert.equal(mail.subject, `${name} · Sun 1 Dec, 8:00 PM`);
     assert.equal(calls[0][0], name);
   }
   const rec = { title: 'Listening Part 3', link: 'https://zoom.us/rec/share/example' };
@@ -129,14 +132,14 @@ test('classes and tests show the day with a start-to-end time, and an untitled o
 });
 
 test('a reminder and the samples show the same when-block as the class', async () => {
-  for (const kind of ['live', 'reminder', 'test', 'recorded']) assert.match(sampleEmail(kind), /data-when[\s\S]*>8:00 PM</, kind);
+  for (const kind of ['live', 'reminder', 'test']) assert.match(sampleEmail(kind), /data-when[\s\S]*>8:00 PM</, kind);
   assert.match(sampleEmail('noclass'), /data-when[\s\S]*>Back on /);
-  for (const kind of ['resources', 'message']) assert.doesNotMatch(sampleEmail(kind), /data-when/, kind);
+  for (const kind of ['recorded', 'resources', 'message']) assert.doesNotMatch(sampleEmail(kind), /data-when/, kind);
 });
 
 test('a reminder reuses only an ongoing or upcoming live class or test in the selected batch', async () => {
   const mail = await buildMail(reminder, { real: true, classes: [row], createMeeting: assert.fail });
-  assert.match(mail.subject, /^Reminder: Mock 3 starts /);
+  assert.match(mail.subject, /^Reminder · Mock 3 · /);
   assert.match(mail.text, /Open the test:/);
   assert.match(mail.text, /Meeting ID: 845 1234 9876/);
   assert.equal(mail.history.Note, 'row-42');
@@ -164,7 +167,7 @@ test('attachments show escaped names and size, never file buttons; only explicit
 
 test('notice escapes markup, preserves lines, and links only safe web URLs', async () => {
   const mail = await buildMail({ ...notice, title: 'A & B', message: '<img src=x>\nhttps://example.org/?a=1&b=2 javascript:alert(1) https://user:pw@example.org/' });
-  assert.equal(mail.subject, 'A & B');
+  assert.equal(mail.subject, 'Notice · A & B');
   assert.equal(mail.banner, 'notice');
   assert.match(mail.html, /A &amp; B/);
   assert.match(mail.html, /&lt;img src=x&gt;<br>/);
@@ -175,7 +178,7 @@ test('notice escapes markup, preserves lines, and links only safe web URLs', asy
 
 test('no-class notices describe the inclusive break and log its return date', async () => {
   const mail = await buildMail({ batch, type: 'noclass', from: '2026-12-01', back: '2026-12-04', reason: 'Holiday', note: 'Rest well' });
-  assert.equal(mail.subject, 'No class from Tue, 1 Dec to Thu, 3 Dec');
+  assert.equal(mail.subject, 'No class · Tue 1 Dec – Thu 3 Dec · Holiday');
   assert.match(mail.text, /Classes start again on Fri, 4 Dec/);
   assert.equal(mail.history.Note, 'back 2026-12-04');
 });
@@ -221,8 +224,8 @@ test('a reminder note says when relative to today; the when-block carries the cl
   const at = new Date(Date.now() + 6 * 3600e3 + 26 * 3600e3).toISOString().slice(0, 10) + 'T20:00'; // tomorrow or the day after, Dhaka
   const classes = [{ Batch: batch, ID: 'c1', Type: 'live', Start: at, 'Planned min': '90', Title: 'Speaking', Link: 'https://zoom.us/j/1', 'Meeting ID': '84512349876', Passcode: 'x' }];
   const m = await buildMail({ batch, type: 'reminder', classId: 'c1' }, { classes });
-  assert.match(m.subject, /^Reminder: Speaking starts .*8:00 PM/); // the inbox line keeps the time
-  assert.equal(m.html.split('8:00 PM').length - 1, 1, 'the clock time appears once in the email body');
+  assert.match(m.subject, /^Reminder · Speaking · (?:tomorrow|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}), 8:00 PM$/); // the inbox line keeps the time
+  assert.equal(visible(m.html).split('8:00 PM').length - 1, 1, 'the clock time appears once in the visible email');
   assert.match(m.html, /data-when/);
 });
 
@@ -242,19 +245,62 @@ test('the dark theme recolours only the email design; your words and the blue bu
   await assert.rejects(buildMail({ ...form, theme: 'sepia' }), /theme/i);
 });
 
-test('a recording shows when the class happened in the when-block, not in a wrapped line under the title', async () => {
-  const rec = { title: 'Reading class 2', link: 'https://zoom.us/rec/share/x', start: '2026-11-20T21:56', minutes: 121 };
-  const m = await buildMail({ batch, type: 'recorded', source: 'zoom', title: '', rec });
-  assert.match(m.html, /data-when[\s\S]*>Nov<[\s\S]*>20<[\s\S]*>Fri<[\s\S]*>9:56 PM<[\s\S]*Recorded Friday<[\s\S]*align="right"[\s\S]*>2 h 1 min<[\s\S]*>Length</);
-  assert.doesNotMatch(m.html, /Class recording &middot;/); // the line under the title names the kind only
-  assert.match(m.text, /Fri, 20 Nov 2026, 9:56 PM/); // plain text keeps the full date
-  const pasted = await buildMail({ batch, type: 'recorded', source: 'paste', invite: 'https://zoom.us/rec/share/y' });
-  assert.doesNotMatch(pasted.html, /data-when/); // no date known, no block
-});
-
 test('a no-class email shows the day classes come back as the when-block', async () => {
   const m = await buildMail({ batch, type: 'noclass', from: '2999-11-30', back: '2999-12-02', reason: 'Holiday' });
   assert.match(m.html, /data-when[\s\S]*>Dec<[\s\S]*>2<[\s\S]*>Back on [A-Z][a-z]+day<[\s\S]*After 2 days without class</);
-  assert.doesNotMatch(m.html, /Classes start again on/); // the blue note is replaced in HTML
+  assert.doesNotMatch(visible(m.html), /Classes start again on/); // the blue note is replaced (the hidden notification line may say it)
   assert.match(m.text, /Classes start again on/); // plain text unchanged
+});
+
+test('subjects follow one short pattern, and a long title is cut at a word', async () => {
+  const long = 'Reading class 2- true false not given master class link with extra practice and answers';
+  const rec = await buildMail({ batch, type: 'recorded', source: 'zoom', title: '', rec: { title: long, link: 'https://zoom.us/rec/share/x' } });
+  assert.ok(rec.subject.length <= "Recording · ".length + 61, rec.subject); // 60 characters of title plus …
+  assert.match(rec.subject, /^Recording · Reading class 2- true false not given master class link with…$/);
+  const one = await buildMail({ batch, type: 'noclass', from: '2026-12-01', back: '2026-12-02', reason: '' });
+  assert.equal(one.subject, 'No class · Tue 1 Dec');
+  for (const m of [rec, one]) assert.doesNotMatch(m.subject, /Bangladesh time|\| |20\d\d/);
+});
+
+// The first text in the email is what Gmail shows in notifications and the inbox list.
+const preview = html => (html.match(/<div data-preview[^>]*>([^<]*)</) || [])[1];
+test('every email starts with one hidden sentence for notifications, then filler so the design text stays out', async () => {
+  const opts = { real: true, createMeeting: async () => meeting };
+  const live = await buildMail({ ...auto, title: 'Speaking part 2', minutes: '90' }, opts);
+  assert.equal(preview(live.html), 'Speaking part 2 · Sun 1 Dec, 8:00 – 9:30 PM. Join the live class on Zoom from this email.');
+  assert.match(live.html, /<div data-preview style="display:none;[^"]*">/);
+  assert.ok(live.html.indexOf('data-preview') < live.html.indexOf('data-when'), 'the sentence comes before the date tile');
+  const msg = await buildMail({ batch, type: 'message', title: 'Fees <b>', message: 'Pay by 5 December.\nThanks' });
+  assert.equal(preview(msg.html), 'Fees &lt;b&gt;: Pay by 5 December. Thanks'); // escaped, one line
+  const off = await buildMail({ batch, type: 'noclass', from: '2999-12-01', back: '2999-12-03', reason: 'Exam week' });
+  assert.equal(preview(off.html), 'No class Sun 1 Dec – Mon 2 Dec (Exam week). Classes start again on Tue 3 Dec.');
+  for (const kind of ['live', 'recorded', 'reminder', 'test', 'resources', 'noclass', 'message']) assert.ok(preview(sampleEmail(kind)), kind);
+});
+
+test('a recording names its length, not when it was recorded', async () => {
+  const rec = { title: 'Reading class 2', link: 'https://zoom.us/rec/share/x', start: '2026-11-20T21:56', minutes: 121 };
+  const m = await buildMail({ batch, type: 'recorded', source: 'zoom', title: '', rec });
+  assert.doesNotMatch(m.html, /data-when|9:56|20 Nov/);
+  assert.match(m.html, /Class recording &middot; 2 h 1 min/);
+  assert.equal(preview(m.html), 'The recording of Reading class 2 is ready (2 h 1 min). Watch it any time from this email.');
+});
+
+test('no-class reasons include the common ones and stand out in the email', async () => {
+  for (const reason of ['Holiday', 'Eid holiday', 'Exam week', 'Break', 'Teacher unwell', 'Internet or power issue', 'Class cancelled']) {
+    const m = await buildMail({ batch, type: 'noclass', from: '2999-12-01', back: '2999-12-02', reason });
+    assert.match(m.html, new RegExp('<span data-reason style="[^"]*background:#FEF3E2;[^"]*color:#92400E[^"]*">' + reason + '</span>'));
+  }
+  await assert.rejects(buildMail({ batch, type: 'noclass', from: '2999-12-01', back: '2999-12-02', reason: 'Because' }), /reason/);
+});
+
+test('emails fit phones: a full document with a phone stylesheet, and key text never breaks', async () => {
+  const opts = { real: true, createMeeting: async () => meeting, bannerBase: 'https://mail.example.org/v2/assets' };
+  const m = await buildMail({ ...auto, minutes: '90' }, opts);
+  assert.match(m.html, /^<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@media only screen and \(max-width:480px\)\{/);
+  assert.match(m.html, /<body style="margin:0;padding:0"><div data-preview/); // the notification line stays first
+  assert.match(m.html, /class="w-side"/); // the length column that moves under the time on phones
+  assert.match(m.html, /class="w-big" style="[^"]*white-space:nowrap[^"]*">8:00 PM</);
+  assert.match(m.html, /white-space:nowrap[^"]*">Meeting ID</);
+  const preview = await buildMail({ ...auto, minutes: '90' }, { ...opts, real: false });
+  assert.match(preview.html, /^<style>@media only screen and \(max-width:480px\)/); // the page preview behaves the same
 });
