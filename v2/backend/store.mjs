@@ -101,6 +101,14 @@ export function createStore(filename) {
         id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL,
         data TEXT NOT NULL CHECK (json_valid(data))
       ) STRICT;
+      -- One Owner, so one Google grant. Only ciphertext is stored; the key is a server secret.
+      CREATE TABLE IF NOT EXISTS google_grant (
+        id INTEGER PRIMARY KEY CHECK (id = 1), email TEXT NOT NULL, sealed TEXT NOT NULL
+      ) STRICT;
+      -- Browser sessions by SHA-256 of the cookie value, so a copied file holds no usable cookie.
+      CREATE TABLE IF NOT EXISTS sessions (
+        hash TEXT PRIMARY KEY, created INTEGER NOT NULL, last_seen INTEGER NOT NULL
+      ) STRICT;
     `));
   } catch (error) {
     db.close();
@@ -220,6 +228,15 @@ export function createStore(filename) {
     batchName: id => sql('SELECT name FROM batches WHERE id = ? AND name_key IS NOT NULL').get(id)?.name ?? null,
     recipients: name => JSON.parse(batch(name)?.emails ?? '[]'),
     close: () => db.close(),
+    grant: () => { const g = sql('SELECT email, sealed FROM google_grant WHERE id = 1').get(); return g ? { ...g } : null; },
+    saveGrant: (email, sealed) => { sql(`INSERT INTO google_grant (id, email, sealed) VALUES (1, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET email = excluded.email, sealed = excluded.sealed`).run(email, sealed); },
+    // Ending the grant ends every session in the same step.
+    clearGrant: () => transaction(() => { sql('DELETE FROM google_grant').run(); sql('DELETE FROM sessions').run(); }),
+    addSession: (hash, now) => { sql('INSERT INTO sessions (hash, created, last_seen) VALUES (?, ?, ?)').run(hash, now, now); },
+    session: hash => { const r = sql('SELECT created, last_seen FROM sessions WHERE hash = ?').get(hash); return r ? { ...r } : null; },
+    touchSession: (hash, now) => { sql('UPDATE sessions SET last_seen = ? WHERE hash = ?').run(now, hash); },
+    dropSession: hash => { sql('DELETE FROM sessions WHERE hash = ?').run(hash); },
     healthy: () => sql('SELECT 1 AS ok').get().ok === 1,
     pragmas: () => Object.fromEntries(['journal_mode', 'busy_timeout', 'foreign_keys'].map(p => [p, Object.values(sql('PRAGMA ' + p).get())[0]])),
   };

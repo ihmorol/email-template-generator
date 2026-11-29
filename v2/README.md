@@ -14,11 +14,12 @@ The old email generator stays at `/`. V2 is a separate, single-owner Node 24 ser
    | `APP_ORIGIN` | Exact public origin, e.g. `https://mail.example.com` (no path or trailing slash) |
    | `OWNER_EMAIL` | Exact verified Google account used to create drafts |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google web client credentials |
+   | `TOKEN_KEY` | 32 random bytes that encrypt the stored Google grant: run `openssl rand -base64 32`. Keep it out of the database and its backups. Changing it signs everyone out. |
    | `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET`, `ZOOM_HOST_EMAIL` | Zoom app credentials and host |
    | `DATABASE_PATH` | Absolute path to a database file on persistent storage, e.g. `/var/lib/class-mail/data.sqlite` |
    | `PORT`, `LISTEN_HOST` | Defaults to `3000` on `127.0.0.1`; bind a private container interface if your proxy requires it |
 
-5. Start `node v2/server.mjs` from the checkout. Keep `apps-script/assets/` alongside `v2/` (only the JPEGs are reused). For local testing use `APP_ORIGIN=http://localhost:3000` and register `http://localhost:3000/v2/auth/callback` separately; use HTTPS and `NODE_ENV=production` for the live site. Open `/v2/` and sign in. Restarting the service signs you out but does not erase your batches.
+5. Start `node v2/server.mjs` from the checkout. Keep `apps-script/assets/` alongside `v2/` (only the JPEGs are reused). For local testing use `APP_ORIGIN=http://localhost:3000` and register `http://localhost:3000/v2/auth/callback` separately; use HTTPS and `NODE_ENV=production` for the live site. Open `/v2/` and sign in. Sign-in lasts until you sign out or leave V2 unused for 180 days, and it survives restarts. Google ends the grant after a password change, a revoke in your Google Account, or 6 months unused; V2 then asks you to sign in again. **Publish the OAuth app ("In production")**: in Testing mode Google expires the grant every 7 days.
 
 ## What happens when you click Open in Gmail
 

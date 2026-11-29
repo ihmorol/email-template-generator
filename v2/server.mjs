@@ -92,7 +92,7 @@ export async function createApp({origin, auth, gmail, zoom, store}) {
         const bytes = await readFile(bannerPath(path.slice(11, -4)));
         res.writeHead(200, {'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400'}); return res.end(bytes);
       }
-      const session = auth.session(req);
+      const session = auth.session(req, res);
       if (req.method === 'GET' && path === '/v2/') {
         if (!session) res.setHeader('Referrer-Policy', 'same-origin');
         const html = session ? await readFile(new URL('index.html', publicDir)) : loginPage;
@@ -116,12 +116,14 @@ export async function createApp({origin, auth, gmail, zoom, store}) {
       const needsSession = name === 'prepareDraft' || name === 'finishDraft';
       if (args.length !== fn.length - Number(needsSession)) return json(res, 400, {error: 'Invalid arguments.'});
       if (!['prepareDraft', 'preview'].includes(name) && args.some(a => typeof a !== 'string')) return json(res, 400, {error: 'Invalid arguments.'});
-      if (needsSession) args.push(session);
+      // Only Gmail calls need Google's access token; it is refreshed here when close to expiry.
+      if (needsSession) args.push({email: session.email, accessToken: await auth.accessToken()});
       return json(res, 200, await fn(...args));
     } catch (e) {
       if (res.headersSent || res.destroyed) return res.end();
       const internal = e.code || e instanceof TypeError || e instanceof RangeError || e instanceof SyntaxError;
       if (internal) console.error('Request failed:', req.url.split('?')[0], e.stack); // ponytail: temporary until Phase 0 logging
+      if (e.status === 401) return json(res, 401, {error: e.message}); // Google ended the grant: sign in again
       if (e.uncertain) return json(res, 400, {error: e.message, uncertain: true, draftsUrl: e.draftsUrl});
       return json(res, internal ? 500 : 400, {error: internal ? 'The request could not be completed. Check the server configuration.' : e.message});
     }
@@ -130,7 +132,6 @@ export async function createApp({origin, auth, gmail, zoom, store}) {
 
 async function start() {
   const e = process.env, origin = e.APP_ORIGIN;
-  const auth = createAuth({origin, ownerEmail: e.OWNER_EMAIL, clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET});
   if (!e.DATABASE_PATH || !isAbsolute(e.DATABASE_PATH)) throw new Error('Set DATABASE_PATH to an absolute path on private persistent storage.');
   const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
   const parent = await realpath(dirname(e.DATABASE_PATH));
@@ -140,6 +141,7 @@ async function start() {
   if (file && !file.isFile()) throw new Error('DATABASE_PATH must be a regular file, not a link.');
   process.umask(0o077);
   const store = createStore(e.DATABASE_PATH);
+  const auth = createAuth({origin, store, tokenKey: e.TOKEN_KEY, ownerEmail: e.OWNER_EMAIL, clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET});
   const zoom = createZoom({account: e.ZOOM_ACCOUNT_ID, id: e.ZOOM_CLIENT_ID, secret: e.ZOOM_CLIENT_SECRET, host: e.ZOOM_HOST_EMAIL});
   const app = await createApp({origin, auth, store, zoom, gmail: createGmail({origin})});
   app.on('close', () => store.close());

@@ -90,7 +90,7 @@ test('reject file bytes or paths and oversized selections before creating a draf
 
 test('HTTP boundary isolates V2, protects RPCs and serves only public banners to guests', async t => {
   const deps = fixture(t);
-  const auth = {session: req => req.headers.cookie === 'fixture=owner' ? session : null,
+  const auth = {session: req => req.headers.cookie === 'fixture=owner' ? {email: session.email} : null, accessToken: async () => session.accessToken,
     login: (_req, res) => { res.writeHead(303, {Location: 'https://accounts.google.com/'}); res.end(); }};
   const app = await createApp({...deps, auth});
   await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
@@ -126,6 +126,18 @@ test('HTTP boundary isolates V2, protects RPCs and serves only public banners to
   const health = await get('/v2/health');
   assert.equal(health.status, 200); assert.deepEqual(await health.json(), {ok: true});
   assert.equal(health.headers.get('strict-transport-security'), 'max-age=31536000');
+});
+
+test('when Google has ended the grant, a draft request answers 401 so the page asks for sign-in', async t => {
+  const deps = fixture(t);
+  const ended = Object.assign(new Error('Google ended V2’s access to Gmail. Sign in again.'), {status: 401});
+  const app = await createApp({...deps, auth: {session: () => ({email: session.email}), accessToken: async () => { throw ended; }}});
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const res = await fetch('http://127.0.0.1:' + app.address().port + '/v2/api/prepareDraft', {method: 'POST',
+    headers: {'Content-Type': 'application/json', origin: deps.origin}, body: JSON.stringify([randomUUID(), live])});
+  assert.equal(res.status, 401); assert.match((await res.json()).error, /Sign in again/);
+  assert.equal(deps.calls.drafts, 0); assert.equal(deps.calls.meetings, 0);
 });
 
 test('HSTS is sent only when V2 runs on HTTPS', async t => {
