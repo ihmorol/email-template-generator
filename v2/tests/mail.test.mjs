@@ -124,7 +124,7 @@ test('classes and tests show the day with a start-to-end time, and an untitled o
   assert.doesNotMatch(live.html, /Live class &middot;/);
   // The HTML shows the start as a calendar tile plus a large start time, once.
   const block = live.html.slice(live.html.indexOf('data-when'));
-  assert.match(block, /data-when[\s\S]*>Dec<[\s\S]*>1<[\s\S]*>Sun<[\s\S]*>8:00 PM<[\s\S]*Sunday<[\s\S]*Bangladesh time[\s\S]*align="right"[\s\S]*>1 h 30 min<[\s\S]*>until 9:30 PM</);
+  assert.match(block, /data-when[\s\S]*>Dec<[\s\S]*>1<[\s\S]*>Sun<[\s\S]*>8:00 PM<[\s\S]*>Sunday &middot; Bangladesh time<[\s\S]*align="right"[\s\S]*>1 h 30 min<[\s\S]*>until 9:30 PM</);
   assert.equal(live.html.split('8:00 PM').length - 1, 1, 'the start time appears once in the HTML');
   const late = await buildMail({ ...testRoom, start: '2999-12-01T23:00', minutes: '120' }, opts);
   assert.match(late.text, /Sun, 1 Dec · 11:00 PM – 1:00 AM \(Bangladesh time\)/);
@@ -283,7 +283,7 @@ test('a recording names its length, not when it was recorded', async () => {
   const m = await buildMail({ batch, type: 'recorded', source: 'zoom', title: '', rec });
   assert.doesNotMatch(m.html, /data-when|9:56|20 Nov/);
   assert.match(m.html, /Class recording &middot; 2 h 1 min/);
-  assert.equal(preview(m.html), 'The recording of Reading class 2 is ready (2 h 1 min). Watch it any time from this email.');
+  assert.equal(preview(m.html), 'The recording of Reading class 2 is ready (2 h 1 min). Watch it from this email.');
 });
 
 test('no-class reasons include the common ones and stand out in the email', async () => {
@@ -323,4 +323,16 @@ test('students type or paste the meeting passcode: it is shown, easy to select, 
   // An outside test link is not a Zoom link: untouched.
   const outside = await buildMail({ batch, type: 'test', title: 'Mock', start: '2999-12-01T20:00', minutes: '120', where: 'link', testLink: 'https://example.com/mock?pwd=keep' }, { real: true });
   assert.match(outside.html, /pwd=keep/);
+});
+
+test('on phones the length is one line under the time, in the same style, not a separate block', async () => {
+  const m = await buildMail({ ...auto, start: '2999-12-01T23:15', minutes: '90' }, { real: true, createMeeting: async () => meeting, bannerBase: 'https://mail.example.org/v2/assets' });
+  // Two rows that line up on wide screens: time | length, then day and zone | end time.
+  assert.match(m.html, />11:15 PM<\/div><div[^>]*>Sunday &middot; Bangladesh time<\/div><\/td><td class="w-side"/);
+  assert.match(m.html, /<div class="w-len"[^>]*>1 h 30 min<span class="w-sep" style="display:none">/);
+  assert.match(m.html, /<div class="w-until"[^>]*>until 12:45 AM next day</);
+  // Phones: both parts sit inline on one line, joined by the separator.
+  assert.match(m.html, /\.w-side div\{display:inline!important\}/);
+  assert.match(m.html, /\.w-sep\{display:inline!important\}/);
+  assert.doesNotMatch(m.html, /any time/);
 });
