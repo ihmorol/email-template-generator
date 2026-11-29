@@ -158,7 +158,7 @@ test('recordings query covers the last 30 UTC days; picker shows Dhaka time and 
     { topic: 'Unsafe URL', share_url: 'http://other.example', start_time: '2026-11-03T18:30:00Z' },
   ] })]);
   assert.deepEqual(await zoom.recordings(), [
-    { title: 'Class recording', minutes: 31, start: '2026-11-24T00:30', link: secondLink, passcode: '', protected: true },
+    { title: 'Class recording', minutes: 31, start: '2026-11-24T00:30', link: 'https://zoom.us/rec/share/xyz', passcode: 'private', protected: true },
     { title: 'Open to anyone', minutes: 20, start: '2026-11-03T00:30', link: 'https://zoom.us/rec/share/open', passcode: '', protected: false },
     { title: 'Older', minutes: 51, start: '2026-11-02T05:00', link, passcode: 'separate', protected: true },
   ]);
@@ -205,4 +205,34 @@ test('recordings with a Zoom-hosted video get a thumbnail id; frames come only f
   assert.equal(await zoom.frame('../../etc'), null);
   assert.deepEqual(await zoom.frame('file-1'), Buffer.from('jpeg'));
   assert.deepEqual(grabs, [[video.download_url, 'server-only-token', 360]]);
+});
+
+// Zoom's recordings list gives only a coded passcode (recording_play_passcode) and a share link without it.
+const rec = (extra = {}) => ({ uuid: 'abc/==', topic: 'Speaking', duration: 60, start_time: '2026-11-20T14:00:00Z', share_url: 'https://zoom.us/rec/share/s1', recording_play_passcode: 'CODED', ...extra });
+const settingsScope = 'cloud_recording:read:recording_settings:admin';
+
+test('without the passcode permission, the coded passcode goes into the link so the recording opens', async () => {
+  const { zoom, calls } = fixture([token(listScope), Response.json({ meetings: [rec()] })]);
+  const [row] = await zoom.recordings();
+  assert.equal(row.link, 'https://zoom.us/rec/share/s1?pwd=CODED');
+  assert.equal(row.passcode, ''); assert.equal(row.protected, true);
+  assert.equal(calls.length, 2); // no settings lookups without the permission
+});
+
+test('with the passcode permission, students type the passcode: it is shown, and kept out of the link', async () => {
+  const { zoom, calls } = fixture([token(listScope + ' ' + settingsScope), Response.json({ meetings: [rec()] }), Response.json({ password: 'k9Lm2x', share_recording: 'publicly' })]);
+  const [row] = await zoom.recordings();
+  assert.equal(row.link, 'https://zoom.us/rec/share/s1'); assert.equal(row.passcode, 'k9Lm2x'); assert.equal(row.protected, true);
+  assert.equal(calls[2].url.pathname, '/v2/meetings/abc%252F%253D%253D/recordings/settings'); // UUID encoded twice, as Zoom requires
+});
+
+test('if the passcode lookup fails, the recording still opens with the coded passcode', async () => {
+  const { zoom } = fixture([token(listScope + ' ' + settingsScope), Response.json({ meetings: [rec()] }), new Response('nope', { status: 404 })]);
+  const [row] = await zoom.recordings();
+  assert.equal(row.link, 'https://zoom.us/rec/share/s1?pwd=CODED'); assert.equal(row.passcode, '');
+});
+
+test('the optional passcode permission is never reported as a Zoom problem', async () => {
+  const { zoom } = fixture([token()]);
+  assert.equal((await zoom.status()).problem, '');
 });

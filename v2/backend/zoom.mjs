@@ -15,7 +15,10 @@ const SCOPES = {
   recordings: ['cloud_recording:read:list_user_recordings:admin', 'recording:read:admin'],
   past: ['meeting:read:past_meeting:admin', 'meeting:read:admin'],
 };
+// Optional: lets V2 read a recording's plain passcode, so students must type it. Never reported as a problem.
+const PASSCODE_SCOPES = ['cloud_recording:read:recording_settings:admin', 'cloud_recording:read:recording_settings', 'recording:read:admin'];
 const DAY = 86_400_000;
+const withParam = (link, key, value) => { const u = new URL(link); if (value) u.searchParams.set(key, value); else u.searchParams.delete(key); return u.href; };
 const text = value => typeof value === 'string' ? value : '';
 const hasScope = (grant, capability) => SCOPES[capability].some(scope => grant.scopes.has(scope));
 const scopeProblem = capability => `The Zoom app needs the ${SCOPES[capability][0]} scope.`;
@@ -161,16 +164,30 @@ export function createZoom({ account, id, secret, host, fetchImpl = fetch, grabF
     const body = await api(auth, `${userPath}/recordings?${query}`, 'recordings request');
     if (!Array.isArray(body.meetings)) throw new Error('Zoom returned an invalid recordings list.');
     const rows = [];
-    for (const item of body.meetings) {
-      const link = attendeeLink(item?.share_url);
-      const time = Date.parse(text(item?.start_time));
-      if (!link || !Number.isFinite(time)) continue;
+    const items = body.meetings.filter(item => attendeeLink(item?.share_url) && Number.isFinite(Date.parse(text(item?.start_time))));
+    // Zoom's list gives the plain passcode only sometimes, and a coded one (recording_play_passcode) for the link.
+    // With the optional permission, look the plain ones up, six at a time to stay within Zoom's rate limits.
+    const plains = new Map(items.map(item => [item, text(item.password)]));
+    if (PASSCODE_SCOPES.some(scope => auth.scopes.has(scope))) {
+      const todo = items.filter(item => !plains.get(item) && text(item.uuid) && text(item.uuid).length <= 128);
+      for (let i = 0; i < todo.length; i += 6) await Promise.all(todo.slice(i, i + 6).map(async item => {
+        try {
+          const settings = await api(auth, `/meetings/${encodeURIComponent(encodeURIComponent(item.uuid))}/recordings/settings`, 'recording passcode');
+          plains.set(item, text(settings.password));
+        } catch {} // still opens with the coded passcode below
+      }));
+    }
+    for (const item of items) {
+      const share = attendeeLink(item.share_url), time = Date.parse(text(item.start_time)), plain = plains.get(item);
+      const coded = text(item.recording_play_passcode);
+      // Plain passcode: shown in the email and kept out of the link, so students type it.
+      // Coded only: put into the link, so the recording opens. Neither: flagged as unprotected.
+      const link = plain ? withParam(share, 'pwd', '') : coded ? withParam(share, 'pwd', coded) : share;
       const video = (Array.isArray(item.recording_files) ? item.recording_files : []).find(f => f?.file_type === 'MP4'
         && /^[\w-]{1,128}$/.test(text(f.id)) && /^https:\/\/([\w-]+\.)*zoom\.us\//.test(text(f.download_url)));
       if (video) videos.set(video.id, { url: video.download_url, minutes: Number(item.duration) || 0 });
       rows.push({ title: text(item.topic) || 'Class recording', start: new Date(time + 6 * 3_600_000).toISOString().slice(0, 16),
-        minutes: Number(item.duration) || 0, link, passcode: item.recording_play_passcode ? '' : text(item.password),
-        protected: Boolean(text(item.password) || text(item.recording_play_passcode)), ...(video && { thumb: video.id }) });
+        minutes: Number(item.duration) || 0, link, passcode: plain, protected: Boolean(plain || coded), ...(video && { thumb: video.id }) });
     }
     return rows.sort((a, b) => b.start.localeCompare(a.start));
   }
