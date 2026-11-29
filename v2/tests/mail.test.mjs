@@ -56,7 +56,8 @@ for (const form of [auto, testRoom]) {
     // Real emails link the banner (the server passes a public HTTPS base); nothing is embedded.
     assert.ok(actual.html.includes(`src="https://mail.example.org/v2/assets/${form.type}.jpg"`));
     assert.doesNotMatch(actual.html, /cid:/);
-    assert.match(actual.html, /pwd=x&amp;y=1/);
+    assert.match(actual.html, /href="https:\/\/zoom\.us\/j\/84512349876\?y=1"/); // passcode typed, not in the link
+    assert.doesNotMatch(actual.html + actual.text, /pwd=/);
     assert.match(actual.text, /Passcode: ab<&/);
     assert.equal(actual.subject, `${form.type === 'test' ? 'Mock test' : 'Live class'} · Class 2 · Sun 1 Dec, 8:00 PM`);
     assert.deepEqual(actual.history, { Batch: batch, Type: form.type, Title: form.title,
@@ -98,7 +99,7 @@ test('the whole email card is one link for classes; resources keep their own Ope
   const live = await buildMail(auto, { real: true, createMeeting: async () => meeting });
   const card = live.html.split('<a href="https://wa.me')[0];
   assert.equal((card.match(/<a /g) || []).length, 1);
-  assert.match(card, /<a href="https:\/\/zoom.us\/j\/84512349876\?pwd=x&amp;y=1" style="display:block/);
+  assert.match(card, /<a href="https:\/\/zoom.us\/j\/84512349876\?y=1" style="display:block/);
   assert.match(card, /Join the class/);
   const resource = await buildMail({ ...resources, links: ['https://example.org/a'] });
   assert.equal((resource.html.split('<a href="https://wa.me')[0].match(/<a /g) || []).length, 1);
@@ -303,4 +304,23 @@ test('emails fit phones: a full document with a phone stylesheet, and key text n
   assert.match(m.html, /white-space:nowrap[^"]*">Meeting ID</);
   const preview = await buildMail({ ...auto, minutes: '90' }, { ...opts, real: false });
   assert.match(preview.html, /^<style>@media only screen and \(max-width:480px\)/); // the page preview behaves the same
+});
+
+test('students type or paste the meeting passcode: it is shown, easy to select, and kept out of every Zoom link', async () => {
+  const invite = 'Join Zoom Meeting\nhttps://us06web.zoom.us/j/81234567890?pwd=SECRET\nMeeting ID: 812 3456 7890\nPasscode: 640645';
+  const pasted = await buildMail({ batch, type: 'live', source: 'paste', invite });
+  assert.match(pasted.html, /href="https:\/\/us06web\.zoom\.us\/j\/81234567890"/);
+  assert.match(pasted.html, /user-select:all[^"]*">640645</); // one tap selects the whole passcode
+  assert.doesNotMatch(pasted.html + pasted.text, /pwd=|SECRET/);
+  // No passcode in the invitation: the link keeps it, or students could not join at all.
+  const noCode = await buildMail({ batch, type: 'live', source: 'paste', invite: 'https://us06web.zoom.us/j/81234567890?pwd=SECRET' });
+  assert.match(noCode.html, /pwd=SECRET/);
+  // A reminder reuses the saved class link: same rule.
+  const at = new Date(Date.now() + 6 * 3600e3 + 26 * 3600e3).toISOString().slice(0, 10) + 'T20:00';
+  const classes = [{ Batch: batch, ID: 'c1', Type: 'live', Start: at, 'Planned min': '60', Title: 'Speaking', Link: 'https://zoom.us/j/84512349876?pwd=SECRET', 'Meeting ID': '84512349876', Passcode: '12345678' }];
+  const reminder = await buildMail({ batch, type: 'reminder', classId: 'c1' }, { classes });
+  assert.doesNotMatch(reminder.html + reminder.text, /pwd=|SECRET/); assert.match(reminder.html, />12345678</);
+  // An outside test link is not a Zoom link: untouched.
+  const outside = await buildMail({ batch, type: 'test', title: 'Mock', start: '2999-12-01T20:00', minutes: '120', where: 'link', testLink: 'https://example.com/mock?pwd=keep' }, { real: true });
+  assert.match(outside.html, /pwd=keep/);
 });
