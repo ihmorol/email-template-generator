@@ -120,6 +120,9 @@ function startUI() {
   let drafting = false;
   let titleTouched = false, batches = [], zoomOn = false, recsOn = false, kind = 'live', paste = { live: false, recorded: false }, recs = null, kit = null, timer, seq = 0;
   const pasted = { live: '', recorded: '' };
+  // Several batches: `picked` is the main batch, `also` the others (up to 9 more). Single is the default.
+  let multi = false, also = [];
+  const MAX_BATCHES = 10;
   let theme = 'light'; // the email's theme; every visit starts on light
   let res = [], links = [], off = '', backDay = '', remPick = '', lastReason = '', lenFor = '';
   let day = '', clock = '', stack = [], picked = '', detailName = '', detailEmails = [], editingName = '', lastCheck = { emails: [], skipped: [] }, checkTimer, checkSeq = 0;
@@ -382,7 +385,7 @@ function startUI() {
   function form() {
     const src = source();
     return {
-      batch: current(), type: kind, source: src, tip: $('tip').value,
+      batch: current(), also: multi ? also.slice() : [], type: kind, source: src, tip: $('tip').value,
       title: timed() ? $('zTitle').value : kind === 'resources' ? $('resTitle').value : kind === 'message' ? $('msgTitle').value : $('title').value,
       start: $('start').value, minutes: minutes(), invite: $('invite').value, rec: chosenRec(),
       where: testWhere(), testLink: $('testLink').value,
@@ -740,6 +743,7 @@ function startUI() {
     const card = $('readyCard');
     // What happened, in one sentence: no separate checklist.
     const extras = [r.zoom && 'a new Zoom meeting and link', r.files && plural(r.files, 'file') + ' attached'].filter(Boolean);
+    $('lockTip').hidden = kind !== 'recorded';
     $('readyText').textContent = 'Saved in your Gmail drafts for ' + plural(r.count, 'student') + (extras.length ? ', with ' + extras.join(' and ') : '') + '. Nothing was sent.';
     $('readyOpenLabel').textContent = opened ? 'Open the draft again' : 'Open the draft in Gmail';
     setGmailLink($('readyWeb'), r.draftsUrl, false);
@@ -933,7 +937,24 @@ function startUI() {
     renderChosen();
     refresh();
   }
-  function sendTo(name) { closeSheet(); store('lastBatch', name); renderChips(name); fillTitle(); go(KIND[kind].tab); applyMode(); }
+  function pickBatch(name) { picked = name; store('lastBatch', name); fillTitle(); if (kind === 'reminder') renderRem(); schedule(0); }
+  // Ticking adds a batch; unticking removes it. The main batch can be unticked only while another stays.
+  function toggleBatch(name, box) {
+    if (box.checked) {
+      if (also.length + 1 >= MAX_BATCHES) { box.checked = false; say('One email can go to up to ' + MAX_BATCHES + ' batches.', false); return; }
+      also.push(name);
+    } else if (name === picked) {
+      if (!also.length) { box.checked = true; return; } // at least one batch stays chosen
+      pickBatch(also.shift()); renderChips(); return;
+    } else also = also.filter(n => n !== name);
+    renderChips(); schedule(0);
+  }
+  function setMulti(on) {
+    multi = on; if (!on) also = [];
+    renderChips(); schedule(0); // renderChips sets the label and the link text from `multi`
+  }
+  $('multiToggle').addEventListener('click', () => setMulti(!multi));
+  function sendTo(name) { closeSheet(); if (multi) setMulti(false); store('lastBatch', name); renderChips(name); fillTitle(); go(KIND[kind].tab); applyMode(); }
 
   // Batches arrive most recently used first. Send shows the top few; search finds the rest.
   const SHOW = 6;
@@ -947,12 +968,20 @@ function startUI() {
     const found = q ? matching(q) : batches;
     let shown = found.slice(0, q ? 12 : SHOW);
     if (!q && picked && !shown.some(b => b.name === picked)) shown = [batches.find(b => b.name === picked), ...shown.slice(0, SHOW - 1)];
+    also = also.filter(n => n !== picked && batches.some(b => b.name === n)); // drop deleted or renamed batches
+    if (multi && !q) also.forEach(n => { if (!shown.some(b => b.name === n)) shown.push(batches.find(b => b.name === n)); });
+    if (batches.length < 2 && multi) { multi = false; also = []; } // nothing to add with one batch
+    $('multiToggle').hidden = batches.length < 2;
+    $('multiToggle').textContent = multi ? 'Just one batch' : 'Add more batches';
+    $('multiToggle').setAttribute('aria-pressed', String(multi));
+    $('batchLabel').textContent = multi ? 'Batches' : 'Batch';
     const box = $('chips'); box.innerHTML = '';
+    box.setAttribute('role', multi ? 'group' : 'radiogroup');
     shown.forEach(b => {
       const l = document.createElement('label'); l.className = 'chip';
-      const r = document.createElement('input'); r.type = 'radio'; r.name = 'batch'; r.value = b.name;
-      r.checked = b.name === picked;
-      r.onchange = () => { picked = b.name; store('lastBatch', b.name); fillTitle(); if (kind === 'reminder') renderRem(); schedule(0); };
+      const r = document.createElement('input'); r.type = multi ? 'checkbox' : 'radio'; r.name = 'batch'; r.value = b.name;
+      r.checked = b.name === picked || (multi && also.includes(b.name));
+      r.onchange = () => multi ? toggleBatch(b.name, r) : pickBatch(b.name);
       const n = document.createElement('span'); n.textContent = b.name;
       const c = document.createElement('span'); c.className = 'count'; c.textContent = b.count;
       l.append(r, n, c); box.append(l);
@@ -961,7 +990,8 @@ function startUI() {
     $('batchSearch').hidden = !many;
     $('batchSearch').placeholder = 'Search ' + batches.length + ' batches';
     const hint = $('chipsHint');
-    hint.textContent = q && !found.length ? 'No batch called "' + q + '"'
+    hint.textContent = multi && !q ? (also.length ? (also.length + 1) + ' batches chosen. A student in two of them gets one copy.' : 'Tick the other batches for this email.')
+      : q && !found.length ? 'No batch called "' + q + '"'
       : q && found.length > shown.length ? 'Showing ' + shown.length + ' of ' + found.length + '. Type more to narrow it down'
       : !q && many ? 'Your ' + SHOW + ' most recent batches. Search to find the other ' + (batches.length - SHOW)
       : '';
