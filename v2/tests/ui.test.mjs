@@ -134,5 +134,6 @@ test('RPC posts positional JSON and explains an expired session', async t => {
   assert.equal(new Headers(options.headers).get('Content-Type'), 'application/json');
   assert.deepEqual(JSON.parse(options.body), ['A', 'B', 'a@example.org']);
   await assert.rejects(rpc('batchDetail', ['A']), /Invalid batch/);
-  await assert.rejects(rpc('pageData', []), /reload.*sign in/i);
+  // The toast adds a "Sign in again" button, so the text no longer says to reload.
+  await assert.rejects(rpc('pageData', []), e => e.status === 401 && /signed out.*sign in again/i.test(e.message));
 });

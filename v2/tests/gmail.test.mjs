@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGmail } from '../backend/gmail.mjs';
-import { uploadAttachments } from '../public/attachments.mjs';
+import { uploadAttachments, validateUploadUrl } from '../public/attachments.mjs';
 
 const message = {
   owner: 'teacher@example.org', recipients: ['one+class@example.net', 'two@example.net'],
@@ -252,4 +252,15 @@ test('Gmail failures do not retry or report success; selected files remain avail
   const gmail = createGmail({ fetchImpl: async () => { creates++; return new Response(null, { status: 503 }); } });
   await assert.rejects(gmail.draft('tok', message));
   assert.equal(creates, 1);
+});
+
+// Seen live (2026-11-29): Gmail's resumable Location carries session_crd as well as upload_id.
+test('the session URL Gmail returns today, with session_crd, is accepted at both ends', async () => {
+  const real = `https://gmail.googleapis.com${draftPath}?uploadType=resumable&upload_id=secret-session&session_crd=abc123`;
+  const gmail = createGmail({ origin: 'https://app.example.org', fetchImpl: async () => new Response(null, { headers: { Location: real } }) });
+  assert.deepEqual(await gmail.beginAttachmentUpload('oauth-token', 'r-123'), { uploadUrl: real });
+  assert.equal(validateUploadUrl(real, 'r-123'), real);
+  for (const bad of [real + '&session_crd=again', real + '&other=1', real.replace('session_crd=abc123', 'session_crd=')]) {
+    assert.throws(() => validateUploadUrl(bad, 'r-123'), /valid draft upload session/);
+  }
 });

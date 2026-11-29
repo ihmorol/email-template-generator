@@ -91,7 +91,7 @@ textarea.short{min-height:88px}
 .drop .ico{width:26px;height:26px;color:var(--brand-press)}
 .drop b{font-size:16px;color:var(--brand-press)}
 .drop span{font-size:13px;color:var(--muted)}
-.files{display:grid;gap:8px;margin-top:8px}
+.files{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:8px}
 .files:empty{display:none}
 .file{display:flex;align-items:center;gap:12px;padding:10px 6px 10px 10px;border:1px solid var(--line);border-radius:12px;background:#fff}
 .file .badge{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:10px;background:var(--brand-soft);color:var(--brand-press);font-size:11px;font-weight:600;letter-spacing:.04em}
@@ -175,9 +175,18 @@ details[open] summary::after{transform:rotate(225deg)}
 .labelrow .link{min-height:32px;padding:4px 0;font-size:14px}
 
 /* messages */
-.msg{padding:12px 14px;border-radius:12px;font-weight:600;font-size:15px;margin:0 0 12px}
-.msg.ok{background:var(--ok-soft);color:var(--ok)}
-.msg.err{background:var(--err-soft);color:var(--err)}
+/* toasts: one at a time, top centre, never under a sheet */
+.toasts{position:fixed;top:12px;left:50%;z-index:20;display:grid;gap:8px;width:min(480px,calc(100% - 24px));transform:translateX(-50%);pointer-events:none}
+.toasts:empty{display:none}
+.toast{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 4px 6px 16px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font-size:15px;font-weight:500;box-shadow:0 12px 32px -12px rgba(10,18,38,.3);pointer-events:auto;animation:toastIn .2s var(--ease)}
+.toast::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.toast.err{border-color:rgba(185,28,28,.25)}
+.toast.err::before{background:var(--err)}
+.toast-text{flex:1;min-width:0;padding:6px 0;overflow-wrap:anywhere}
+.toast-act{flex:none;min-height:40px;padding:8px 12px;border:0;border-radius:10px;background:var(--brand);color:#fff;font:inherit;font-size:14px;font-weight:600}
+.toast-x{display:grid;place-items:center;flex:none;width:44px;height:44px;border:0;border-radius:22px;background:none;color:var(--muted)}
+.toast-x .ico{width:18px;height:18px}
+@keyframes toastIn{from{opacity:0;transform:translateY(-8px)}}
 .check{margin-top:8px;font-size:14px}
 .check .good{color:var(--ok);font-weight:600}
 .check .bad{margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--warn-soft);color:var(--warn)}
@@ -266,6 +275,7 @@ body:has(dialog[open]){overflow:hidden}
 .progress li.ok::before{border:0;background:var(--ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/12px no-repeat}
 .progress li.bad{color:var(--err);font-weight:500}
 .progress li.bad::before{border-color:var(--err);background:var(--err-soft)}
+.card > .progress{margin:12px 0 0;border:0;box-shadow:none;background:var(--page)}
 .progress.done{margin:0 0 16px;padding:0;border:0;box-shadow:none;background:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.progress li.doing::before{animation:none;border-right-color:var(--brand)}}
@@ -309,7 +319,6 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
 </header>
 
 <main>
-  <div id="msg" class="msg" role="status" hidden></div>
 
   <!-- SEND -->
   <section id="send">
@@ -470,7 +479,6 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
     <button class="close" id="closeSheet" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   </div>
   <div class="sheet-body" id="sheetBody">
-    <div id="sheetMsg" class="msg" role="status" hidden></div>
     <section id="detail" hidden>
     <p class="sub" id="dCount" style="margin:0 4px 12px"></p>
     <div class="card stats" id="dStats"></div>
@@ -492,6 +500,10 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
       <button class="secondary" id="copyBtn" style="width:100%;margin-top:8px">Copy all emails</button>
     </div>
     <button class="link danger" id="delBtn">Delete this batch</button>
+    <div class="del-ask" id="discardAsk" role="alertdialog" aria-labelledby="discardQ" hidden>
+      <p id="discardQ">Discard your changes to this batch?</p>
+      <div class="actions"><button class="secondary" id="keepEditing">Keep editing</button><button class="secondary del-yes" id="discardYes">Discard</button></div>
+    </div>
     <div class="del-ask" id="delAsk" role="alertdialog" aria-labelledby="delQ" hidden>
       <p id="delQ"></p>
       <div class="actions"><button class="secondary" id="cancelDelete">Cancel</button><button class="secondary del-yes" id="delYes">Delete</button></div>
