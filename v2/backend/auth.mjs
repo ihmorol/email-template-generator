@@ -1,9 +1,24 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 const CALLBACK = '/v2/auth/callback';
 const GMAIL_COMPOSE = 'https://www.googleapis.com/auth/gmail.compose';
 const SCOPES = ['openid', 'email', GMAIL_COMPOSE];
 const FLOW_SECONDS = 600;
+const DAY = 86_400_000;
+const SESSION_SECONDS = 400 * 86_400; // the longest cookie browsers keep
+const IDLE_DAYS = 180;
+const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const hash = value => createHash('sha256').update(value).digest('hex');
+const ended = () => Object.assign(new Error('Google ended V2’s access to Gmail. Sign in again.'), { status: 401 });
+
+// TOKEN_KEY: 32 random bytes as base64 (openssl rand -base64 32) or 64 hex characters.
+function readKey(value) {
+  const key = typeof value !== 'string' ? null
+    : /^[0-9a-f]{64}$/i.test(value) ? Buffer.from(value, 'hex')
+    : /^[A-Za-z0-9+/]{43}=$/.test(value) ? Buffer.from(value, 'base64') : null;
+  if (key?.length !== 32) throw new Error('Set TOKEN_KEY to 32 random bytes, such as the output of: openssl rand -base64 32');
+  return key;
+}
 const randomId = () => randomBytes(32).toString('base64url');
 
 function appUrl(origin) {
@@ -66,8 +81,10 @@ const FAILED_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta 
 <a href="/v2/" style="display:block;box-sizing:border-box;width:100%;padding:14px;border-radius:12px;background:#2563EB;color:#fff;text-align:center;text-decoration:none;font-size:17px;font-weight:600">Try again</a>
 </main></body></html>`;
 
-export function createAuth({ origin, clientId, clientSecret, ownerEmail, fetchImpl = fetch }) {
+export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKey, store, fetchImpl = fetch }) {
   const app = appUrl(origin);
+  const key = readKey(tokenKey);
+  if (!store) throw new Error('Invalid authentication configuration.');
   if (![clientId, clientSecret, ownerEmail].every(v => typeof v === 'string' && v && v === v.trim())
       || !/^[^\s@]+@[^\s@]+$/.test(ownerEmail) || typeof fetchImpl !== 'function') {
     throw new Error('Invalid authentication configuration.');
@@ -77,8 +94,28 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, fetchIm
   const flowName = prefix + 'oauth';
   const flows = expiringStore(512);
   const sessionName = prefix + 'session';
-  const sessions = expiringStore(64);
   const redirectUri = app.origin + CALLBACK;
+  let cached = null, refreshing = null; // access token: memory only
+
+  // AES-256-GCM; the associated data binds the ciphertext to this one purpose.
+  const AAD = Buffer.from('class-mail-v2 google refresh token');
+  function seal(text) {
+    const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv).setAAD(AAD);
+    const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url');
+  }
+  function unseal(sealed) {
+    const raw = Buffer.from(sealed, 'base64url');
+    const decipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12)).setAAD(AAD).setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
+  }
+  // A grant this key cannot open (TOKEN_KEY changed) or for another address is useless: drop it now.
+  const stored = store.grant();
+  if (stored) {
+    let usable = stored.email === ownerEmail;
+    try { if (usable) unseal(stored.sealed); } catch { usable = false; }
+    if (!usable) { console.error('Sign-in: the stored Google grant cannot be used; signing everyone out.'); store.clearGrant(); }
+  }
 
   function cookie(name, value, seconds) {
     return `${name}=${value}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
@@ -106,31 +143,61 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, fetchIm
     const google = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     google.search = new URLSearchParams({
       response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
-      scope: SCOPES.join(' '), access_type: 'online', state, code_challenge_method: 'S256',
+      scope: SCOPES.join(' '), access_type: 'offline', prompt: 'consent', state, code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     }).toString();
     reply(res, 303, { location: google.href, cookies: [cookie(flowName, binding, FLOW_SECONDS)] });
   }
 
-  async function googleJson(url, options) {
+  async function googleJson(url, { refreshing, ...options }) {
     const response = await fetchImpl(url, { ...options, redirect: 'error', cache: 'no-store',
       signal: AbortSignal.timeout(25_000) }); // Slow mobile networks have needed more than 10 s.
+    if (response.status === 400 && refreshing) {
+      if ((await response.json().catch(() => null))?.error === 'invalid_grant') throw ended();
+    }
     if (!response.ok) throw new Error('Google ' + new URL(url).pathname + ' answered ' + response.status);
     return response.json();
   }
 
+  const validRefresh = t => typeof t === 'string' && t.length <= 4096 && /^[\x21-\x7e]+$/.test(t);
+  const validAccess = t => typeof t.access_token === 'string' && /^[A-Za-z0-9._~+/-]+=*$/.test(t.access_token)
+    && t.token_type?.toLowerCase() === 'bearer' && Number.isSafeInteger(t.expires_in) && t.expires_in > 0;
+  const unanswered = () => new Error('Google did not answer. Check the connection and try again.');
+
+  async function refresh() {
+    const grant = store.grant();
+    if (!grant) throw ended();
+    const issuedBy = Date.now();
+    let token;
+    try {
+      token = await googleJson(TOKEN_URL, { method: 'POST', refreshing: true, body: new URLSearchParams({ grant_type: 'refresh_token',
+        refresh_token: unseal(grant.sealed), client_id: clientId, client_secret: clientSecret }) });
+    } catch (err) {
+      if (err.status === 401) { store.clearGrant(); cached = null; throw err; }
+      console.error('Google refresh failed:', err.message); // ponytail: temporary until Phase 0 logging
+      throw unanswered();
+    }
+    if (!validAccess(token) || (token.scope !== undefined && !token.scope.split(' ').includes(GMAIL_COMPOSE))) throw unanswered();
+    if (validRefresh(token.refresh_token)) store.saveGrant(ownerEmail, seal(token.refresh_token)); // Google may rotate it
+    cached = { token: token.access_token, expiresAt: issuedBy + Math.min(3600, token.expires_in) * 1000 };
+    return cached.token;
+  }
+
+  // A Gmail access token with at least 5 minutes left; concurrent callers share one refresh.
+  async function accessToken() {
+    if (cached && cached.expiresAt - 5 * 60_000 > Date.now()) return cached.token;
+    refreshing ??= refresh().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+
   async function verifyGrant(code, verifier) {
     const issuedBy = Date.now(); // Measure conservatively from before the exchange.
-    const token = await googleJson('https://oauth2.googleapis.com/token', {
+    const token = await googleJson(TOKEN_URL, {
       method: 'POST',
       body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier,
         redirect_uri: redirectUri, client_id: clientId, client_secret: clientSecret }),
     });
-    if (typeof token.access_token !== 'string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(token.access_token)
-        || token.token_type?.toLowerCase() !== 'bearer'
-        || !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) {
-      throw new Error('Unexpected token response shape.');
-    }
+    if (!validAccess(token)) throw new Error('Unexpected token response shape.');
     // OAuth permits an omitted scope when it matches the request. Google can
     // spell the OIDC email scope as its equivalent userinfo.email URI.
     if (token.scope !== undefined) {
@@ -145,7 +212,8 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, fetchIm
     });
     if (identity.email_verified !== true) throw new Error('Google account email is not verified.');
     if (identity.email !== ownerEmail) throw new Error('Signed-in Gmail is not OWNER_EMAIL.');
-    return { accessToken: token.access_token, expiresAt: issuedBy + Math.min(3600, token.expires_in) * 1000 };
+    if (!validRefresh(token.refresh_token)) throw new Error('Google returned no refresh token.');
+    return { refreshToken: token.refresh_token, access: { token: token.access_token, expiresAt: issuedBy + Math.min(3600, token.expires_in) * 1000 } };
   }
 
   async function callback(req, res) {
@@ -167,14 +235,16 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, fetchIm
     try {
       const codes = query.getAll('code');
       if (query.has('error') || codes.length !== 1 || !codes[0]) throw new Error('Google returned ' + (query.get('error') || 'no code'));
-      const { accessToken, expiresAt } = await verifyGrant(codes[0], flow.verifier);
+      const { refreshToken, access } = await verifyGrant(codes[0], flow.verifier);
       // A new login, logout or expiry may have cancelled this flow in flight.
       if (!flows.get(binding)) return reply(res, 403);
-      const remaining = Math.floor((expiresAt - Date.now()) / 1000);
-      if (remaining < 1) throw new Error('Authentication failed.');
-      sessions.drop(readCookie(req, sessionName));
-      const id = sessions.add({ email: ownerEmail, accessToken }, expiresAt);
-      reply(res, 303, { location: app.origin + '/v2/', cookies: [clearFlow, cookie(sessionName, id, remaining)] });
+      store.saveGrant(ownerEmail, seal(refreshToken));
+      cached = access;
+      const old = readCookie(req, sessionName);
+      if (old) store.dropSession(hash(old));
+      const id = randomId();
+      store.addSession(hash(id), Date.now());
+      reply(res, 303, { location: app.origin + '/v2/', cookies: [clearFlow, cookie(sessionName, id, SESSION_SECONDS)] });
     } catch (err) {
       console.error('Sign-in failed:', err.message); // ponytail: temporary until Phase 0 logging
       reply(res, 403, { cookies: flows.get(binding) ? [clearFlow] : undefined });
@@ -183,19 +253,27 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, fetchIm
     }
   }
 
-  // Server-side lookup only. Never serialize this object on a status/GET route.
-  function session(req) {
+  // Server-side lookup only. Pass res to renew the cookie, at most once a day.
+  function session(req, res) {
     if (req.headers.host !== app.host) return null;
-    const current = sessions.get(readCookie(req, sessionName));
-    return current ? { ...current } : null;
+    const id = readCookie(req, sessionName), now = Date.now();
+    const row = id && store.session(hash(id));
+    if (!row || !store.grant()) return null;
+    if (now - row.last_seen > IDLE_DAYS * DAY) { store.dropSession(hash(id)); return null; }
+    if (now - row.last_seen > DAY) {
+      store.touchSession(hash(id), now);
+      if (res && !res.headersSent) res.setHeader('Set-Cookie', cookie(sessionName, id, SESSION_SECONDS));
+    }
+    return { email: ownerEmail };
   }
 
   function logout(req, res) {
     if (!sameOriginPost(req, res)) return;
-    sessions.drop(readCookie(req, sessionName));
+    const id = readCookie(req, sessionName);
+    if (id) store.dropSession(hash(id));
     flows.drop(readCookie(req, flowName));
     reply(res, 204, { cookies: [cookie(sessionName, '', 0), cookie(flowName, '', 0)] });
   }
 
-  return { login, callback, session, logout };
+  return { login, callback, session, logout, accessToken };
 }

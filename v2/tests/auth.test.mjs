@@ -4,12 +4,15 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { createAuth } from '../backend/auth.mjs';
+import { createStore } from '../backend/store.mjs';
 
 const origin = 'https://app.example';
 const ownerEmail = 'owner@example.com';
 const clientId = 'test-client';
 const clientSecret = 'test-private-client-secret';
 const accessToken = 'test-private-access-token';
+const refreshToken = 'test-private-refresh-token';
+const tokenKey = Buffer.alloc(32, 7).toString('base64');
 const callbackPath = '/v2/auth/callback';
 const draftScope = 'https://www.googleapis.com/auth/gmail.compose';
 const tokenUrl = 'https://oauth2.googleapis.com/token';
@@ -36,17 +39,17 @@ async function handle(handler, req) {
 const pair = cookie => cookie.split(';')[0];
 const cookieValue = cookie => pair(cookie).split('=')[1];
 
-function fixture({ token, identity, fetchImpl, ...overrides } = {}) {
+function fixture({ token, identity, fetchImpl, store = createStore(':memory:'), ...overrides } = {}) {
   const calls = [];
-  const auth = createAuth({ origin, clientId, clientSecret, ownerEmail, ...overrides,
+  const auth = createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKey, store, ...overrides,
     fetchImpl: fetchImpl ?? (async (url, options) => {
       calls.push({ url, options });
-      if (url === tokenUrl) return Response.json(token ?? { access_token: accessToken,
+      if (url === tokenUrl) return Response.json(token ?? { access_token: accessToken, refresh_token: refreshToken,
         token_type: 'Bearer', expires_in: 3600, scope: `openid https://www.googleapis.com/auth/userinfo.email ${draftScope}` });
       if (url === userinfoUrl) return Response.json(identity ?? { email: ownerEmail, email_verified: true });
       throw new Error('Unexpected Google endpoint');
     }) });
-  return { auth, calls };
+  return { auth, calls, store };
 }
 
 async function start(auth, cookie = '') {
@@ -65,7 +68,8 @@ test('login sends the browser to Google with only the requested scopes and a bro
   assert.equal(q.get('redirect_uri'), origin + callbackPath);
   assert.equal(q.get('response_type'), 'code');
   assert.deepEqual(q.get('scope').split(' ').sort(), ['openid', 'email', draftScope].sort());
-  assert.notEqual(q.get('access_type'), 'offline');
+  assert.equal(q.get('access_type'), 'offline'); // a refresh token, so sign-in lasts months
+  assert.equal(q.get('prompt'), 'consent'); // Google sends a refresh token only on consent
   assert.equal(q.get('code_challenge_method'), 'S256');
   assert.match(q.get('code_challenge'), /^[\w-]{43}$/);
   assert.match(state, /^[\w-]{43,}$/);
@@ -110,14 +114,16 @@ test('verified exact owner gets an opaque expiring session after server-side PKC
   assert.equal(userinfo.url, userinfoUrl);
   assert.equal(new Headers(userinfo.options.headers).get('authorization'), `Bearer ${accessToken}`);
   assert.equal(userinfo.options.redirect, 'error');
-  for (const secret of [ownerEmail, accessToken, clientSecret, verifier, 'test-private-code']) {
+  for (const secret of [ownerEmail, accessToken, refreshToken, clientSecret, verifier, 'test-private-code']) {
     assert.ok(!res.wire.includes(secret) && !flow.res.wire.includes(secret));
   }
   const sessionCookie = res.cookies.find(c => pair(c) === cookie);
   assert.match(sessionCookie, /^__Host-/);
   for (const attr of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/']) assert.ok(sessionCookie.split('; ').includes(attr));
   assert.ok(res.cookies.some(c => c.startsWith(flow.cookie.split('=')[0] + '=;') && c.includes('Max-Age=0')));
-  assert.deepEqual(auth.session(request('GET', '/v2/', { cookie })), { email: ownerEmail, accessToken });
+  assert.deepEqual(auth.session(request('GET', '/v2/', { cookie })), { email: ownerEmail });
+  assert.equal(await auth.accessToken(), accessToken);
+  assert.equal(calls.length, 2); // the sign-in token is reused, not refreshed
   assert.equal(auth.session(request('GET', '/v2/')), null);
 });
 
@@ -132,7 +138,7 @@ test('logout requires a same-origin POST, invalidates the session, and cancels p
   const lookup = () => auth.session(request('GET', '/v2/', { cookie }));
   assert.equal((await signOut(auth, both, { origin: 'https://other.example' })).status, 403);
   assert.equal((await handle(auth.logout, request('GET', '/v2/auth/logout', { origin, cookie: both }))).status, 405);
-  assert.deepEqual(lookup(), { email: ownerEmail, accessToken });
+  assert.deepEqual(lookup(), { email: ownerEmail });
   const res = await signOut(auth, both);
   assert.equal(res.status, 204);
   assert.equal(res.cookies.length, 2);
@@ -236,10 +242,8 @@ test('upstream failures give a generic, non-cacheable response and cannot be rep
   }
 });
 
-test('session rotates on reauthentication and expires independently of the cookie', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-  const { auth } = fixture({ token: { access_token: accessToken, token_type: 'Bearer', expires_in: 20,
-    refresh_token: 'test-private-refresh', id_token: 'test-private-id' } });
+test('session rotates on reauthentication and is bound to this server and host', async () => {
+  const { auth } = fixture();
   const first = await signIn(auth);
   const next = await signIn(auth, first.cookie);
   assert.notEqual(first.cookie, next.cookie);
@@ -248,10 +252,7 @@ test('session rotates on reauthentication and expires independently of the cooki
   assert.equal(lookup(next.cookie + '; ' + first.cookie), null);
   assert.equal(auth.session(request('GET', '/v2/', { cookie: next.cookie, host: 'other.example' })), null);
   assert.equal(fixture().auth.session(request('GET', '/v2/', { cookie: next.cookie })), null);
-  t.mock.timers.tick(19_999);
-  assert.deepEqual(lookup(next.cookie), { email: ownerEmail, accessToken });
-  t.mock.timers.tick(1);
-  assert.equal(lookup(next.cookie), null);
+  assert.deepEqual(lookup(next.cookie), { email: ownerEmail });
 });
 
 test('expired OAuth state is rejected before exchange', async t => {
@@ -269,6 +270,10 @@ test('only canonical HTTPS origins or local non-production HTTP origins are acce
     assert.throws(() => fixture({ origin: bad }), /^Error: Invalid authentication configuration\.$/);
   }
   assert.throws(() => fixture({ ownerEmail: '' }), /Invalid authentication configuration/);
+  for (const bad of [undefined, '', 'short', Buffer.alloc(31).toString('base64'), 'z'.repeat(64)]) {
+    assert.throws(() => fixture({ tokenKey: bad }), /TOKEN_KEY/);
+  }
+  assert.ok(fixture({ tokenKey: 'ab'.repeat(32) }).auth); // 64 hex characters also work
   const initial = process.env.NODE_ENV;
   try {
     process.env.NODE_ENV = 'development';
@@ -285,4 +290,130 @@ test('only canonical HTTPS origins or local non-production HTTP origins are acce
     if (initial === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = initial;
   }
+});
+
+// ---- Stored sign-in: lasts months, survives restarts (ADR 0001) ----
+
+const DAY = 86_400_000;
+const refreshed = { access_token: 'test-private-access-2', token_type: 'Bearer', expires_in: 3600, scope: `openid email ${draftScope}` };
+// Google's token endpoint: the first call is the sign-in code exchange, later calls are refreshes.
+function google(onRefresh) {
+  const calls = [];
+  return { calls, fetchImpl: async (url, options) => {
+    calls.push({ url, body: new URLSearchParams(options.body ?? '') });
+    if (url === userinfoUrl) return Response.json({ email: ownerEmail, email_verified: true });
+    if (calls.filter(c => c.url === tokenUrl).length === 1) return Response.json({ access_token: accessToken, refresh_token: refreshToken,
+      token_type: 'Bearer', expires_in: 3600, scope: `openid email ${draftScope}` });
+    return onRefresh();
+  } };
+}
+
+test('the refresh token is stored only encrypted, and sessions only as hashes', async () => {
+  const { auth, store } = fixture();
+  const { cookie } = await signIn(auth);
+  const grant = store.grant();
+  assert.equal(grant.email, ownerEmail);
+  assert.ok(!grant.sealed.includes(refreshToken) && !Buffer.from(grant.sealed, 'base64url').includes(refreshToken));
+  const value = cookieValue(cookie);
+  assert.equal(store.session(value), null);
+  assert.ok(store.session(createHash('sha256').update(value).digest('hex')));
+});
+
+test('a session survives a server restart and is renewed, then ends after 180 idle days', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const store = createStore(':memory:');
+  const { cookie } = await signIn(fixture({ store }).auth);
+  const restarted = fixture({ store }).auth; // same database, new process
+  const lookup = () => restarted.session(request('GET', '/v2/', { cookie }));
+  t.mock.timers.tick(179 * DAY);
+  assert.deepEqual(lookup(), { email: ownerEmail }); // used: idle clock starts again
+  t.mock.timers.tick(179 * DAY);
+  assert.deepEqual(lookup(), { email: ownerEmail });
+  t.mock.timers.tick(181 * DAY);
+  assert.equal(lookup(), null);
+});
+
+test('a session renewed after a day gets a fresh 400-day cookie', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { auth } = fixture();
+  const { res, cookie } = await signIn(auth);
+  assert.match(res.cookies.find(c => pair(c) === cookie), /Max-Age=34560000/);
+  t.mock.timers.tick(2 * DAY);
+  const req = request('GET', '/v2/', { cookie });
+  const out = new ServerResponse(req);
+  assert.deepEqual(auth.session(req, out), { email: ownerEmail });
+  assert.match(String(out.getHeader('set-cookie')), new RegExp('^' + pair(cookie) + '; Max-Age=34560000'));
+});
+
+test('an expired access token is refreshed once for concurrent requests, with the stored refresh token', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const g = google(() => Response.json(refreshed));
+  const store = createStore(':memory:');
+  await signIn(fixture({ store, fetchImpl: g.fetchImpl }).auth);
+  const auth = fixture({ store, fetchImpl: g.fetchImpl }).auth; // restart: nothing cached in memory
+  const [a, b] = await Promise.all([auth.accessToken(), auth.accessToken()]);
+  assert.equal(a, 'test-private-access-2'); assert.equal(b, a);
+  const refreshes = g.calls.filter(c => c.body.get('grant_type') === 'refresh_token');
+  assert.equal(refreshes.length, 1);
+  assert.equal(refreshes[0].body.get('refresh_token'), refreshToken);
+  assert.equal(refreshes[0].body.get('client_secret'), clientSecret);
+  t.mock.timers.tick(54 * 60_000); // still more than 5 minutes left: cached
+  await auth.accessToken();
+  t.mock.timers.tick(2 * 60_000); // under 5 minutes left: refresh early
+  await auth.accessToken();
+  assert.equal(g.calls.filter(c => c.body.get('grant_type') === 'refresh_token').length, 2);
+});
+
+test('when Google ends the grant, every session ends and the page is told to sign in again', async () => {
+  const g = google(() => Response.json({ error: 'invalid_grant' }, { status: 400 }));
+  const store = createStore(':memory:');
+  const { cookie } = await signIn(fixture({ store, fetchImpl: g.fetchImpl }).auth);
+  const auth = fixture({ store, fetchImpl: g.fetchImpl }).auth;
+  await assert.rejects(auth.accessToken(), e => e.status === 401 && /Sign in again/.test(e.message));
+  assert.equal(store.grant(), null);
+  assert.equal(auth.session(request('GET', '/v2/', { cookie })), null);
+});
+
+test('a network failure during refresh keeps the grant and the session', async () => {
+  const g = google(() => { throw new Error('private network detail'); });
+  const store = createStore(':memory:');
+  const { cookie } = await signIn(fixture({ store, fetchImpl: g.fetchImpl }).auth);
+  const auth = fixture({ store, fetchImpl: g.fetchImpl }).auth;
+  await assert.rejects(auth.accessToken(), e => e.status !== 401 && !/private network detail/.test(e.message));
+  assert.ok(store.grant());
+  assert.deepEqual(auth.session(request('GET', '/v2/', { cookie })), { email: ownerEmail });
+});
+
+test('Google rotating the refresh token replaces the stored one', async () => {
+  const g = google(() => Response.json({ ...refreshed, refresh_token: 'test-private-rotated' }));
+  const store = createStore(':memory:');
+  await signIn(fixture({ store, fetchImpl: g.fetchImpl }).auth);
+  const before = store.grant().sealed;
+  await fixture({ store, fetchImpl: g.fetchImpl }).auth.accessToken();
+  assert.notEqual(store.grant().sealed, before);
+  await fixture({ store, fetchImpl: g.fetchImpl }).auth.accessToken();
+  assert.equal(g.calls.at(-1).body.get('refresh_token'), 'test-private-rotated');
+});
+
+test('a sign-in without a refresh token is refused and stores nothing', async () => {
+  const { auth, store } = fixture({ token: { access_token: accessToken, token_type: 'Bearer', expires_in: 3600 } });
+  assertDenied(await finish(auth, await start(auth)));
+  assert.equal(store.grant(), null);
+});
+
+test('a changed TOKEN_KEY drops the unreadable grant and asks for sign-in instead of crashing', async () => {
+  const store = createStore(':memory:');
+  const { cookie } = await signIn(fixture({ store }).auth);
+  const auth = fixture({ store, tokenKey: Buffer.alloc(32, 9).toString('base64') }).auth;
+  assert.equal(store.grant(), null);
+  assert.equal(auth.session(request('GET', '/v2/', { cookie })), null);
+  await assert.rejects(auth.accessToken(), e => e.status === 401);
+});
+
+test('signing out removes the stored session', async () => {
+  const { auth, store } = fixture();
+  const { cookie } = await signIn(auth);
+  await signOut(auth, cookie);
+  assert.equal(store.session(createHash('sha256').update(cookieValue(cookie)).digest('hex')), null);
+  assert.ok(store.grant()); // this device only; the grant stays for other devices
 });
