@@ -139,7 +139,7 @@ async function timedMail(form, ctx, test) {
     : { link: requireUrl(form.testLink, 'test link'), id: '', meetingId: '', passcode: '' };
   const time = whenText_(start);
   return {
-    d: { title, time: rangeText_(start, minutes), inSubject: time, link: m.link, subject: !typed && title + ' | ' + time,
+    d: { title, time: rangeText_(start, minutes), when: { start, minutes }, inSubject: time, link: m.link, subject: !typed && title + ' | ' + time,
       meetingId: m.meetingId, passcode: m.passcode, checklist: test && TEST_CHECKLIST,
       button: !test ? 'Join the class' : where === 'zoom' ? 'Join the test room' : 'Open the test' },
     log: { Start: start, 'Planned min': minutes, 'Meeting ID': m.id, Link: ctx.real || where === 'link' ? m.link : '', Passcode: ctx.real ? m.passcode : '' },
@@ -169,7 +169,7 @@ function reminder(form, { classes, batch }) {
   const link = requireUrl(c.Link, 'class link'), lead = startsText_(start);
   const meetingId = Number.isSafeInteger(c['Meeting ID']) ? String(c['Meeting ID']) : c['Meeting ID'];
   return {
-    d: { title, time: whenText_(start), note: lead, link, meetingId: fmtId_(field(meetingId, 'meeting ID', 64)), passcode: field(c.Passcode, 'passcode', 256),
+    d: { title, time: whenText_(start), when: { start, minutes: mins }, note: startsText_(start, true), link, meetingId: fmtId_(field(meetingId, 'meeting ID', 64)), passcode: field(c.Passcode, 'passcode', 256),
       button: c.Type === 'test' ? 'Open the test' : 'Join the class', subject: 'Reminder: ' + title + ' ' + lead.charAt(0).toLowerCase() + lead.slice(1) },
     log: { Link: link, Note: id },
   };
@@ -344,13 +344,14 @@ function addDays_(ymd, n) {
 }
 
 // "Starts today at 8:00 PM" / "Starts tomorrow at ..." / "Started at ..." for the reminder.
-function startsText_(start) {
+// With clock: for the subject line. Without: for the note above the when-block, which shows the time.
+function startsText_(start, clockless) {
   const today = today_(), day = start.slice(0, 10);
-  const clock = whenText_(start, true).split(', ').pop();
-  if (epochOfLocal_(start) <= Date.now()) return 'Started at ' + clock + '. Join now';
-  if (day === today) return 'Starts today at ' + clock;
-  if (day === addDays_(today, 1)) return 'Starts tomorrow at ' + clock;
-  return 'Starts ' + whenText_(start, true);
+  const clock = clockless ? '' : ' at ' + whenText_(start, true).split(', ').pop();
+  if (epochOfLocal_(start) <= Date.now()) return clockless ? 'Started. Join now' : 'Started' + clock + '. Join now';
+  if (day === today) return 'Starts today' + clock;
+  if (day === addDays_(today, 1)) return 'Starts tomorrow' + clock;
+  return clockless ? 'Starts on ' + dayText_(day) : 'Starts ' + whenText_(start, true);
 }
 
 const EXT_ = n => (String(n).match(/\.([a-z0-9]{1,5})$/i) || [])[1] || '';
@@ -394,10 +395,10 @@ function sampleEmail(kind) {
   const t = new Date(Date.now() + UTC_OFFSET_MIN * 6e4 + 864e5).toISOString().slice(0, 10) + 'T20:00';
   const codes = { link: 'https://zoom.us', meetingId: '••• •••• ••••', passcode: '••••••' };
   const d = {
-    live: Object.assign({ title: 'Your class title', time: whenText_(t), button: 'Join the class' }, codes),
+    live: Object.assign({ title: 'Your class title', time: whenText_(t), when: { start: t, minutes: 90 }, button: 'Join the class' }, codes),
     recorded: { title: 'Your recording title', link: 'https://zoom.us', passcode: '••••••', button: 'Watch the recording' },
-    reminder: Object.assign({ title: 'Your class title', time: whenText_(t), note: 'Starts tomorrow at 8:00 PM', button: 'Join the class' }, codes),
-    test: Object.assign({ title: 'Your test title', time: whenText_(t) + ' · 2 h 45 min', button: 'Join the test room', checklist: TEST_CHECKLIST }, codes),
+    reminder: Object.assign({ title: 'Your class title', time: whenText_(t), when: { start: t, minutes: 90 }, note: 'Starts tomorrow', button: 'Join the class' }, codes),
+    test: Object.assign({ title: 'Your test title', time: whenText_(t) + ' · 2 h 45 min', when: { start: t, minutes: 165 }, button: 'Join the test room', checklist: TEST_CHECKLIST }, codes),
     resources: { title: 'Your resources title', message: 'Your note to students', items: [
       { name: 'Reading practice test.pdf', badge: 'PDF', meta: 'Attachment · PDF · 2.4 MB' },
       { name: 'YouTube video', badge: 'LINK', meta: 'youtube.com/watch', open: 'https://youtube.com' }] },
@@ -412,6 +413,27 @@ function sampleEmail(kind) {
 // Inline styles only (Gmail drops most <style> rules) and email-safe tables.
 // Colours and type follow the Rimons IELTS site (Aurora bento): page #F4F6FB, ink #0A1226, blue #2563EB.
 // The banner travels inside the email as an inline image (cid:banner), so it needs no hosting and never breaks.
+const MONTHS_ = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS_ = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+function whenBlock_(w, font) {
+  const [y, mo, day] = w.start.slice(0, 10).split('-').map(Number), [h, mi] = w.start.slice(11, 16).split(':').map(Number);
+  const weekday = DAYS_[new Date(Date.UTC(y, mo - 1, day)).getUTCDay()];
+  const at = t => ((Math.floor(t / 60) % 12) || 12) + ':' + String(t % 60).padStart(2, '0') + (Math.floor(t / 60) % 24 < 12 ? ' AM' : ' PM');
+  const from = h * 60 + mi, to = from + Number(w.minutes || 0);
+  const until = w.minutes ? ' &middot; until ' + at(to) + (to >= 1440 ? ' next day' : '') : '';
+  return '<table role="presentation" data-when cellpadding="0" cellspacing="0" style="margin-top:20px;font-family:' + font + '"><tr>' +
+    '<td valign="top" width="64" style="width:64px">' +
+      '<table role="presentation" width="64" cellpadding="0" cellspacing="0" style="width:64px;border-collapse:separate;border:1px solid #E6E9F0;border-radius:14px;text-align:center;background:#FFFFFF">' +
+      '<tr><td style="padding:5px 0;border-radius:13px 13px 0 0;background:#0A1226;color:#FFFFFF;font-size:12px;font-weight:600;letter-spacing:0.04em">' + MONTHS_[mo - 1] + '</td></tr>' +
+      '<tr><td style="padding:7px 0 0;color:#0A1226;font-size:26px;line-height:1;font-weight:700">' + day + '</td></tr>' +
+      '<tr><td style="padding:4px 0 8px;color:#5B6478;font-size:12px;font-weight:600">' + weekday.slice(0, 3) + '</td></tr></table></td>' +
+    '<td valign="middle" style="padding-left:16px">' +
+      '<div style="color:#0A1226;font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-0.02em">' + at(from) + '</div>' +
+      '<div style="margin-top:4px;color:#3B4660;font-size:15px">' + weekday + until + '</div>' +
+      '<div style="margin-top:2px;color:#5B6478;font-size:13px">Bangladesh time</div></td>' +
+  '</tr></table>';
+}
+
 function emailHtml_(d, img) {
   const k = KINDS[d.kind] || KINDS.live;
   const font = "'Plus Jakarta Sans',Arial,Helvetica,sans-serif";
@@ -440,9 +462,10 @@ function emailHtml_(d, img) {
 (whole ? '<a href="' + esc_(d.link) + '" style="display:block;text-decoration:none;color:inherit">' : '') + head +
 '<div style="padding:24px 20px">' +
 '<div style="font-size:24px;line-height:1.25;font-weight:700;color:#0A1226;letter-spacing:-0.02em">' + esc_(d.title) + '</div>' +
-'<div style="margin-top:8px;font-size:15px;color:#3B4660">' +
+(d.when && d.title === k.label ? '' : '<div style="margin-top:8px;font-size:15px;color:#3B4660">' +
 '<span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:' + k.dot + ';margin-right:8px;vertical-align:1px"></span>' +
-(d.title === k.label ? esc_(d.time || '') : k.label + (d.time ? ' &middot; ' + esc_(d.time) : '')) + '</div>' +
+(d.when ? k.label : d.title === k.label ? esc_(d.time || '') : k.label + (d.time ? ' &middot; ' + esc_(d.time) : '')) + '</div>') +
+(d.when ? whenBlock_(d.when, font) : '') +
 (d.note ? '<div style="margin-top:16px;padding:12px 16px;border-radius:12px;background:#EAF0FF;color:#1D4ED8;font-size:16px;font-weight:600">' + esc_(d.note) + '</div>' : '') +
 (d.message ? '<div style="margin-top:16px;font-size:16px;line-height:1.6;color:#0A1226">' + richText_(d.message) + '</div>' : '') +
 (d.meetingId || d.passcode

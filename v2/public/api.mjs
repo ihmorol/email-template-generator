@@ -264,7 +264,7 @@ function startUI() {
     const keep = read('len:' + set) || String(LENGTHS[set][set === 'test' ? 2 : 0][0]);
     const box = $('lenChips'); box.innerHTML = '';
     LENGTHS[set].forEach(([v, t]) => {
-      const l = document.createElement('label'); l.className = 'chip';
+      const l = document.createElement('label');
       l.innerHTML = '<input type="radio" name="minutes"><span></span>';
       const r = l.querySelector('input'); r.value = v; r.checked = String(v) === keep;
         r.onchange = () => { store('len:' + set, String(v)); syncWhen(); };
@@ -278,28 +278,30 @@ function startUI() {
     for (let h = 1; h <= 12; h++) $('hh').add(new Option(String(h), String(h)));
     for (let m = 0; m < 60; m += 5) $('mm').add(new Option(pad(m), pad(m)));
     useTime(STARTS[0]); // opens at the first usual start time, 7:45 PM
-    ['hh', 'mm', 'ap'].forEach(id => $(id).addEventListener('change', readClock));
+    ['hh', 'mm'].forEach(id => $(id).addEventListener('change', readClock));
+    document.querySelectorAll('input[name=ap]').forEach(r => r.addEventListener('change', readClock));
   }
   function setClock(t) {
     const [h, m] = t.split(':').map(Number);
-    $('hh').value = String((h % 12) || 12); $('mm').value = pad(m - (m % 5)); $('ap').value = h < 12 ? 'AM' : 'PM';
+    $('hh').value = String((h % 12) || 12); $('mm').value = pad(m - (m % 5));
+    document.querySelector('input[name=ap][value=' + (h < 12 ? 'AM' : 'PM') + ']').checked = true;
     clock = pad(h) + ':' + pad(m - (m % 5));
   }
   function readClock() {
-    const h = (Number($('hh').value) % 12) + ($('ap').value === 'PM' ? 12 : 0);
+    const h = (Number($('hh').value) % 12) + (document.querySelector('input[name=ap]:checked')?.value === 'PM' ? 12 : 0);
     clock = pad(h) + ':' + $('mm').value;
     syncWhen();
   }
 
   function syncWhen() {
-    markQuick();
+    markQuick(); showEnds();
     const start = day && clock ? day + 'T' + clock : '';
     $('start').value = start;
     schedule(0);
   }
   function resetWhen() {
     day = ymd(new Date());
-    renderDays(); setClock(clock); syncWhen();
+    useTime(clock); syncWhen(); // same time again, tomorrow if it has already passed today
   }
 
   // ---- sheet: a stack of {view, name}; x and Esc go back one step, the dimmed area closes it ----
@@ -642,6 +644,14 @@ function startUI() {
     if (box.children.length > 3 && box.scrollWidth > box.clientWidth) box.lastElementChild.remove();
     markQuick();
   }
+  // "Ends 10:30 PM" next to the length: no adding up in your head.
+  function showEnds() {
+    if (!clock) return;
+    const [h, m] = clock.split(':').map(Number), end = h * 60 + m + Number(minutes());
+    const t = pad(Math.floor(end / 60) % 24) + ':' + pad(end % 60);
+    $('endsAt').innerHTML = 'Ends <b></b>' + (end >= 1440 ? ' next day' : '');
+    $('endsAt').querySelector('b').textContent = timeText(t);
+  }
   function markQuick() { document.querySelectorAll('input[name=slot]').forEach(r => { r.checked = r.value === clock; }); }
   addEventListener('resize', () => { if (timed()) renderQuick(); });
   // A start time that has already passed today moves to tomorrow, so the form never opens in an error.
@@ -653,7 +663,7 @@ function startUI() {
   function setLength(min) {
     let r = document.querySelector('input[name=minutes][value="' + min + '"]');
     if (!r) {
-      const l = document.createElement('label'); l.className = 'chip';
+      const l = document.createElement('label');
       l.innerHTML = '<input type="radio" name="minutes"><span></span>';
       r = l.querySelector('input'); r.value = min; r.onchange = () => syncWhen();
       l.querySelector('span').textContent = hours(min);
