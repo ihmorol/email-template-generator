@@ -153,7 +153,7 @@ function recorded(form) {
   const start = r.start == null || r.start === '' ? '' : dateField(r.start, true);
   const minutes = r.minutes == null || r.minutes === '' ? '' : integer(r.minutes, 'recording minutes', 0, 7 * 24 * 60);
   return {
-    d: { title, time: start && whenText_(start), link, passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
+    d: { title, time: start && whenText_(start), when: start ? { start, minutes, recorded: true } : undefined, link, passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
     log: { Start: start, 'Planned min': minutes, 'Actual min': minutes, Link: link },
   };
 }
@@ -221,7 +221,7 @@ function noClass(form) {
   const reason = field(form.reason, 'reason', 32);
   if (!['', 'Holiday', 'Break', 'Class cancelled'].includes(reason)) throw new Error('Invalid day-off reason.');
   return {
-    d: { title: 'No class ' + off, time: reason, note: 'Classes start again on ' + dayText_(back), message: field(form.note, 'note', 8192, { multiline: true }) },
+    d: { title: 'No class ' + off, time: reason, when: { back, from }, note: 'Classes start again on ' + dayText_(back), message: field(form.note, 'note', 8192, { multiline: true }) },
     log: { Start: from + 'T00:00', Note: 'back ' + back },
   };
 }
@@ -398,13 +398,13 @@ function sampleEmail(kind, theme) {
   const codes = { link: 'https://zoom.us', meetingId: '••• •••• ••••', passcode: '••••••' };
   const d = {
     live: Object.assign({ title: 'Your class title', time: whenText_(t), when: { start: t, minutes: 90 }, button: 'Join the class' }, codes),
-    recorded: { title: 'Your recording title', link: 'https://zoom.us', passcode: '••••••', button: 'Watch the recording' },
+    recorded: { title: 'Your recording title', when: { start: addDays_(t.slice(0, 10), -2) + 'T20:00', minutes: 90, recorded: true }, link: 'https://zoom.us', passcode: '••••••', button: 'Watch the recording' },
     reminder: Object.assign({ title: 'Your class title', time: whenText_(t), when: { start: t, minutes: 90 }, note: 'Starts tomorrow', button: 'Join the class' }, codes),
     test: Object.assign({ title: 'Your test title', time: whenText_(t) + ' · 2 h 45 min', when: { start: t, minutes: 165 }, button: 'Join the test room', checklist: TEST_CHECKLIST }, codes),
     resources: { title: 'Your resources title', message: 'Your note to students', items: [
       { name: 'Reading practice test.pdf', badge: 'PDF', meta: 'Attachment · PDF · 2.4 MB' },
       { name: 'YouTube video', badge: 'LINK', meta: 'youtube.com/watch', open: 'https://youtube.com' }] },
-    noclass: { title: 'No class on Fri, 27 Nov', time: 'Holiday', note: 'Classes start again on Sat, 28 Nov' },
+    noclass: { title: 'No class tomorrow', time: 'Holiday', when: { back: addDays_(t.slice(0, 10), 1) }, note: 'Classes start again soon' },
     message: { title: 'Your message title', message: 'Your message to students' },
   }[kind];
   d.kind = kind;
@@ -418,21 +418,33 @@ function sampleEmail(kind, theme) {
 const MONTHS_ = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS_ = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 function whenBlock_(w, font) {
-  const [y, mo, day] = w.start.slice(0, 10).split('-').map(Number), [h, mi] = w.start.slice(11, 16).split(':').map(Number);
+  const date = w.back || w.start.slice(0, 10);
+  const [y, mo, day] = date.split('-').map(Number), [h, mi] = w.back ? [0, 0] : w.start.slice(11, 16).split(':').map(Number);
   const weekday = DAYS_[new Date(Date.UTC(y, mo - 1, day)).getUTCDay()];
   const at = t => ((Math.floor(t / 60) % 12) || 12) + ':' + String(t % 60).padStart(2, '0') + (Math.floor(t / 60) % 24 < 12 ? ' AM' : ' PM');
   const from = h * 60 + mi, to = from + Number(w.minutes || 0);
-  const until = w.minutes ? ' &middot; until ' + at(to) + (to >= 1440 ? ' next day' : '') : '';
-  return '<table role="presentation" data-when cellpadding="0" cellspacing="0" style="margin-top:20px;font-family:' + font + '"><tr>' +
+  const long = m => (m >= 60 ? Math.floor(m / 60) + ' h' : '') + (m >= 60 && m % 60 ? ' ' : '') + (m % 60 ? m % 60 + ' min' : '');
+  const big = w.back ? 'Back on ' + weekday : at(from);
+  const off = w.back && w.from ? Math.round((Date.UTC(y, mo - 1, day) - Date.parse(w.from + 'T00:00:00Z')) / 864e5) : 0;
+  // The right column fills the row: length and end time for a class, length for a recording. A no-class
+  // notice has none, so "Back on Wednesday" gets the full width instead of wrapping.
+  const side = w.back || !w.minutes ? null
+    : [long(Number(w.minutes)), w.recorded ? 'Length' : 'until ' + at(to) + (to >= 1440 ? ' next day' : '')];
+  const lines = w.back ? [off ? 'After ' + off + (off === 1 ? ' day' : ' days') + ' without class' : 'Classes start again this day']
+    : [(w.recorded ? 'Recorded ' : '') + weekday, 'Bangladesh time'];
+  return '<table role="presentation" data-when width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-family:' + font + '"><tr>' +
     '<td valign="top" width="64" style="width:64px">' +
       '<table role="presentation" width="64" cellpadding="0" cellspacing="0" style="width:64px;border-collapse:separate;border:1px solid #E6E9F0;border-radius:14px;text-align:center;background:#FFFFFF">' +
       '<tr><td style="padding:5px 0;border-radius:13px 13px 0 0;background:#0A1226;color:#FFFFFF;font-size:12px;font-weight:600;letter-spacing:0.04em">' + MONTHS_[mo - 1] + '</td></tr>' +
       '<tr><td style="padding:7px 0 0;color:#0A1226;font-size:26px;line-height:1;font-weight:700">' + day + '</td></tr>' +
       '<tr><td style="padding:4px 0 8px;color:#5B6478;font-size:12px;font-weight:600">' + weekday.slice(0, 3) + '</td></tr></table></td>' +
     '<td valign="middle" style="padding-left:16px">' +
-      '<div style="color:#0A1226;font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-0.02em">' + at(from) + '</div>' +
-      '<div style="margin-top:4px;color:#3B4660;font-size:15px">' + weekday + until + '</div>' +
-      '<div style="margin-top:2px;color:#5B6478;font-size:13px">Bangladesh time</div></td>' +
+      '<div style="color:#0A1226;font-size:' + (w.back ? 20 : 30) + 'px;line-height:1.15;font-weight:700;letter-spacing:-0.02em">' + big + '</div>' +
+      '<div style="margin-top:4px;color:#3B4660;font-size:15px">' + lines[0] + '</div>' +
+      (lines[1] ? '<div style="margin-top:2px;color:#5B6478;font-size:13px">' + lines[1] + '</div>' : '') + '</td>' +
+    (side ? '<td align="right" valign="middle" style="padding-left:12px;white-space:nowrap;text-align:right">' +
+      '<div style="color:#0A1226;font-size:17px;line-height:1.2;font-weight:700">' + side[0] + '</div>' +
+      '<div style="margin-top:2px;color:#5B6478;font-size:13px">' + side[1] + '</div></td>' : '') +
   '</tr></table>';
 }
 
@@ -481,9 +493,9 @@ function emailHtml_(d, img) {
 '<div style="font-size:24px;line-height:1.25;font-weight:700;color:#0A1226;letter-spacing:-0.02em">' + esc_(d.title) + '</div>' +
 (d.when && d.title === k.label ? '' : '<div style="margin-top:8px;font-size:15px;color:#3B4660">' +
 '<span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:' + k.dot + ';margin-right:8px;vertical-align:1px"></span>' +
-(d.when ? k.label : d.title === k.label ? esc_(d.time || '') : k.label + (d.time ? ' &middot; ' + esc_(d.time) : '')) + '</div>') +
+(d.when ? k.label + (d.when.back && d.time ? ' &middot; ' + esc_(d.time) : '') : d.title === k.label ? esc_(d.time || '') : k.label + (d.time ? ' &middot; ' + esc_(d.time) : '')) + '</div>') +
 (d.when ? whenBlock_(d.when, font) : '') +
-(d.note ? '<div style="margin-top:16px;padding:12px 16px;border-radius:12px;background:#EAF0FF;color:#1D4ED8;font-size:16px;font-weight:600">' + esc_(d.note) + '</div>' : '') +
+(d.note && !d.when?.back ? '<div style="margin-top:16px;padding:12px 16px;border-radius:12px;background:#EAF0FF;color:#1D4ED8;font-size:16px;font-weight:600">' + esc_(d.note) + '</div>' : '') +
 (d.message ? '<div style="margin-top:16px;font-size:16px;line-height:1.6;color:#0A1226">' + richText_(d.message) + '</div>' : '') +
 (d.meetingId || d.passcode
   ? table('margin-top:20px;background:#F4F6FB;border-radius:14px', '<tr><td style="padding:10px 16px">' + table('', code('Meeting ID', d.meetingId) + code('Passcode', d.passcode)) + '</td></tr>')

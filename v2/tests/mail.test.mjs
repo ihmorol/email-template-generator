@@ -120,7 +120,7 @@ test('classes and tests show the day with a start-to-end time, and an untitled o
   assert.doesNotMatch(live.html, /Live class &middot;/);
   // The HTML shows the start as a calendar tile plus a large start time, once.
   const block = live.html.slice(live.html.indexOf('data-when'));
-  assert.match(block, /data-when[\s\S]*>Dec<[\s\S]*>1<[\s\S]*>Sun<[\s\S]*>8:00 PM<[\s\S]*Sunday &middot; until 9:30 PM[\s\S]*Bangladesh time/);
+  assert.match(block, /data-when[\s\S]*>Dec<[\s\S]*>1<[\s\S]*>Sun<[\s\S]*>8:00 PM<[\s\S]*Sunday<[\s\S]*Bangladesh time[\s\S]*align="right"[\s\S]*>1 h 30 min<[\s\S]*>until 9:30 PM</);
   assert.equal(live.html.split('8:00 PM').length - 1, 1, 'the start time appears once in the HTML');
   const late = await buildMail({ ...testRoom, start: '2999-12-01T23:00', minutes: '120' }, opts);
   assert.match(late.text, /Sun, 1 Dec · 11:00 PM – 1:00 AM \(Bangladesh time\)/);
@@ -129,8 +129,9 @@ test('classes and tests show the day with a start-to-end time, and an untitled o
 });
 
 test('a reminder and the samples show the same when-block as the class', async () => {
-  for (const kind of ['live', 'reminder', 'test']) assert.match(sampleEmail(kind), /data-when[\s\S]*>8:00 PM</, kind);
-  for (const kind of ['recorded', 'resources', 'noclass', 'message']) assert.doesNotMatch(sampleEmail(kind), /data-when/, kind);
+  for (const kind of ['live', 'reminder', 'test', 'recorded']) assert.match(sampleEmail(kind), /data-when[\s\S]*>8:00 PM</, kind);
+  assert.match(sampleEmail('noclass'), /data-when[\s\S]*>Back on /);
+  for (const kind of ['resources', 'message']) assert.doesNotMatch(sampleEmail(kind), /data-when/, kind);
 });
 
 test('a reminder reuses only an ongoing or upcoming live class or test in the selected batch', async () => {
@@ -239,4 +240,21 @@ test('the dark theme recolours only the email design; your words and the blue bu
   assert.match(live, /background:#2563EB/); // the button keeps its blue
   assert.equal(sampleEmail('live'), sampleEmail('live', 'light'));
   await assert.rejects(buildMail({ ...form, theme: 'sepia' }), /theme/i);
+});
+
+test('a recording shows when the class happened in the when-block, not in a wrapped line under the title', async () => {
+  const rec = { title: 'Reading class 2', link: 'https://zoom.us/rec/share/x', start: '2026-11-20T21:56', minutes: 121 };
+  const m = await buildMail({ batch, type: 'recorded', source: 'zoom', title: '', rec });
+  assert.match(m.html, /data-when[\s\S]*>Nov<[\s\S]*>20<[\s\S]*>Fri<[\s\S]*>9:56 PM<[\s\S]*Recorded Friday<[\s\S]*align="right"[\s\S]*>2 h 1 min<[\s\S]*>Length</);
+  assert.doesNotMatch(m.html, /Class recording &middot;/); // the line under the title names the kind only
+  assert.match(m.text, /Fri, 20 Nov 2026, 9:56 PM/); // plain text keeps the full date
+  const pasted = await buildMail({ batch, type: 'recorded', source: 'paste', invite: 'https://zoom.us/rec/share/y' });
+  assert.doesNotMatch(pasted.html, /data-when/); // no date known, no block
+});
+
+test('a no-class email shows the day classes come back as the when-block', async () => {
+  const m = await buildMail({ batch, type: 'noclass', from: '2999-11-30', back: '2999-12-02', reason: 'Holiday' });
+  assert.match(m.html, /data-when[\s\S]*>Dec<[\s\S]*>2<[\s\S]*>Back on [A-Z][a-z]+day<[\s\S]*After 2 days without class</);
+  assert.doesNotMatch(m.html, /Classes start again on/); // the blue note is replaced in HTML
+  assert.match(m.text, /Classes start again on/); // plain text unchanged
 });
