@@ -43,6 +43,18 @@ test('live preview has no side effects; repeated confirmation creates one meetin
   await assert.rejects(workflow.prepareDraft(id, {...live, title: 'Changed'}, session), /form changed/i);
 });
 
+test('draft status reports each real step while a draft is being made', async t => {
+  const {workflow, zoom, gmail} = fixture(t), id = randomUUID(), seen = [];
+  assert.equal(workflow.status(id), 'waiting');
+  const meeting = zoom.meeting, draft = gmail.draft;
+  zoom.meeting = async (...a) => { seen.push(workflow.status(id)); return meeting(...a); };
+  gmail.draft = async (...a) => { seen.push(workflow.status(id)); return draft(...a); };
+  await workflow.prepareDraft(id, live, session);
+  assert.deepEqual(seen, ['zoom', 'gmail']);
+  assert.equal(workflow.status(id), 'done');
+  assert.throws(() => workflow.status('not-a-uuid'), /Invalid draft request/);
+});
+
 test('retry after a definite Gmail refusal reuses the known meeting', async t => {
   const {workflow, gmail, calls} = fixture(t), id = randomUUID(), ok = gmail.draft;
   gmail.draft = async () => { throw Object.assign(new Error('Gmail refused the draft'), {notCreated: true}); };

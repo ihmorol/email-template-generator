@@ -119,7 +119,13 @@ export function createWorkflow({store, zoom, gmail, origin}) {
     complete(op, d.messageId);
     return ready(op, session.email);
   }
+  // The saved operation state, in the words the page shows as steps. Read-only; safe to poll.
+  const STEP = {creatingMeeting: 'zoom', meetingReady: 'gmail', built: 'gmail', creatingDraft: 'gmail', draftReady: 'files', awaitingFiles: 'files', complete: 'done'};
   return {
+    status(id) {
+      if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid draft request.');
+      return STEP[store.getOperation(id)?.state] ?? 'waiting';
+    },
     async preview(form) {
       validateForm(form);
       const to = roster(form.batch), m = await mail.buildMail(form, options(form));

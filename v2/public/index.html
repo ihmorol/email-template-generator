@@ -152,6 +152,22 @@ details[open] summary::after{transform:rotate(225deg)}
 .rec .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .rec .thumb .ico{width:20px;height:20px}
 .rec > div:last-child{min-width:0}
+/* the chooser: one row that opens the picker */
+.rec.picked{width:100%;font:inherit;text-align:left;color:inherit;background:#fff;transition:border-color .15s var(--ease),background-color .15s var(--ease)}
+.rec.picked > div{flex:1;min-width:0}
+.rec.picked .chev{flex:none;width:20px;height:20px;color:var(--muted)}
+.rec.picked b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+@media (max-width:479px){.rec .thumb{width:80px;height:45px}.rec{gap:10px;padding:10px 12px}}
+.rec.picked.empty-pick{border-style:dashed;background:var(--page)}
+.rec.picked.empty-pick b{color:var(--brand)}
+@media (hover:hover){.rec.picked:hover{border-color:var(--brand)}}
+/* the picker: search stays put, the list scrolls */
+.picker .picker-search{padding:12px 16px 0;background:var(--page)}
+.picker .picker-search .search{margin:0}
+.picker .sheet-body{padding-top:12px}
+.picker .rec{background:#fff}
+.sheet.picker{height:85dvh}
+@media (min-width:960px){.sheet.picker{height:min(720px,90dvh)}.picker .picker-search{padding:16px 24px 0}}
 .custom{display:grid;gap:12px;margin-top:12px;padding:12px;border-radius:12px;background:var(--page)}
 .opt{font-weight:400;color:var(--muted)}
 .labelrow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
@@ -240,6 +256,19 @@ body:has(dialog[open]){overflow:hidden}
  .sheet.closing{animation-name:popOut}
  .sheet-body{padding:20px 24px}
 }
+/* live draft steps */
+.progress{display:grid;gap:8px;margin:0 0 12px;padding:14px 16px;list-style:none;border:1px solid var(--line);border-radius:14px;background:#fff;box-shadow:0 8px 24px -12px rgba(10,18,38,.18)}
+.progress li{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--muted)}
+.progress li::before{content:"";flex:none;width:18px;height:18px;border:2px solid var(--line2);border-radius:50%;box-sizing:border-box}
+.progress li.doing{color:var(--ink);font-weight:500}
+.progress li.doing::before{border-color:var(--brand);border-right-color:transparent;animation:spin .8s linear infinite}
+.progress li.ok{color:var(--ok)}
+.progress li.ok::before{border:0;background:var(--ok) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/12px no-repeat}
+.progress li.bad{color:var(--err);font-weight:500}
+.progress li.bad::before{border-color:var(--err);background:var(--err-soft)}
+.progress.done{margin:0 0 16px;padding:0;border:0;box-shadow:none;background:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.progress li.doing::before{animation:none;border-right-color:var(--brand)}}
 .ready{text-align:left}
 .ready-mark{display:grid;place-items:center;width:44px;height:44px;margin-bottom:12px;border-radius:22px;background:var(--ok-soft);color:var(--ok)}
 .ready-mark .ico{width:22px;height:22px;stroke-width:2.25}
@@ -365,8 +394,13 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
       </div>
 
       <div id="recPick">
-        <div class="labelrow"><label class="field">Pick the recording</label><button class="link" id="pasteRecording">Paste a link instead</button></div>
-        <div class="recs" id="recList"></div>
+        <div class="labelrow"><span class="field" id="recLabel">Recording</span><button class="link" id="pasteRecording">Paste a link instead</button></div>
+        <!-- One tap opens the full list in a pop-up; the form stays short. -->
+        <button type="button" class="rec picked" id="recChoose" aria-haspopup="dialog" aria-describedby="recLabel">
+          <span class="thumb" id="recChosenThumb"></span>
+          <div><b id="recChosenTitle">Choose a recording</b><span id="recChosenMeta">From your Zoom cloud, last 30 days</span></div>
+          <svg class="ico chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
       </div>
 
       <div id="pasteBox">
@@ -389,6 +423,7 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
       <div class="ready-mark" id="readyMark"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div>
       <h2 id="readyTitle">Email ready in Gmail</h2>
       <p class="ready-text" id="readyText"></p>
+      <ol class="progress done" id="readyDone"></ol>
       <ol class="steps single"><li>Review the draft and its recipients in Gmail. Press <b>Send</b> when you are ready.</li></ol>
       <a class="primary" id="readyOpen" target="_blank" rel="noopener noreferrer"><span id="readyOpenLabel">Open Gmail</span><span class="ring"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span></a>
       <a class="link" id="readyWeb" target="_blank" rel="noopener noreferrer">Open Gmail Drafts instead</a>
@@ -412,6 +447,8 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
     </div>
 
     <div class="sendbar" id="sendBar" hidden>
+      <!-- Live steps while the draft is made, read from the server's saved progress. -->
+      <ol class="progress" id="progress" aria-live="polite" hidden></ol>
       <button class="primary" id="sendBtn"><span id="sendLabel">Open in Gmail</span><span class="ring"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></span></button>
     </div>
   </section>
@@ -460,6 +497,19 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
       <div class="actions"><button class="secondary" id="cancelDelete">Cancel</button><button class="secondary del-yes" id="delYes">Delete</button></div>
     </div>
   </section>
+  </div>
+</dialog>
+
+<!-- Recording picker: bottom sheet on phones, centred pop-up on wide screens. Tapping a row picks it and closes. -->
+<dialog id="recSheet" class="sheet picker" aria-labelledby="recSheetTitle">
+  <div class="sheet-head">
+    <h2 id="recSheetTitle">Choose a recording</h2>
+    <button class="close" id="closeRecSheet" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+  </div>
+  <div class="picker-search"><input type="search" id="recSearch" class="search" placeholder="Search by title or date" aria-label="Search recordings" autocomplete="off"></div>
+  <div class="sheet-body">
+    <div class="recs" id="recList" role="radiogroup" aria-labelledby="recSheetTitle"></div>
+    <p class="empty" id="recNone" hidden>No recordings match. Try another word, or paste a link instead.</p>
   </div>
 </dialog>
 
