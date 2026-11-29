@@ -92,7 +92,11 @@ test('meeting schedules local time on the configured host and returns attendee f
   assert.equal(post.method, 'POST');
   assert.equal(post.headers.get('authorization'), 'Bearer server-only-token');
   assert.match(post.headers.get('content-type'), /application\/json/);
-  assert.deepEqual(await new Request(post.url, post).json(), { type: 2, topic: 'Writing class', start_time: '2026-11-27T20:15:00', timezone: 'Asia/Dhaka', duration: 75 });
+  // Private by request, not by account default: a passcode always, nobody in before the host, muted on entry.
+  const { password, ...sent } = await new Request(post.url, post).json();
+  assert.match(password, /^\d{8}$/);
+  assert.deepEqual(sent, { type: 2, topic: 'Writing class', start_time: '2026-11-27T20:15:00', timezone: 'Asia/Dhaka', duration: 75,
+    settings: { join_before_host: false, mute_upon_entry: true, private_meeting: true } });
   // Node fetch can transparently replay a string body on HTTP 421. Creation must be one-shot.
   assert.throws(() => new Request(post.url, post), TypeError);
   assert.equal(post.redirect, 'error');
@@ -150,11 +154,13 @@ test('recordings query covers the last 30 UTC days; picker shows Dhaka time and 
     { topic: 'Older', duration: 51, start_time: '2026-11-01T23:00:00Z', share_url: link, password: 'separate' },
     { duration: '31', start_time: '2026-11-23T18:30:00Z', share_url: secondLink, recording_play_passcode: 'embedded', password: 'private', recording_files: [{ download_url: 'private' }] },
     { topic: 'Unshared', start_time: '2026-11-03T18:30:00Z' },
+    { topic: 'Open to anyone', duration: 20, start_time: '2026-11-02T18:30:00Z', share_url: 'https://zoom.us/rec/share/open' },
     { topic: 'Unsafe URL', share_url: 'http://other.example', start_time: '2026-11-03T18:30:00Z' },
   ] })]);
   assert.deepEqual(await zoom.recordings(), [
-    { title: 'Class recording', minutes: 31, start: '2026-11-24T00:30', link: secondLink, passcode: '' },
-    { title: 'Older', minutes: 51, start: '2026-11-02T05:00', link, passcode: 'separate' },
+    { title: 'Class recording', minutes: 31, start: '2026-11-24T00:30', link: secondLink, passcode: '', protected: true },
+    { title: 'Open to anyone', minutes: 20, start: '2026-11-03T00:30', link: 'https://zoom.us/rec/share/open', passcode: '', protected: false },
+    { title: 'Older', minutes: 51, start: '2026-11-02T05:00', link, passcode: 'separate', protected: true },
   ]);
   const [, get] = calls;
   assert.equal(get.url.origin + get.url.pathname, 'https://api.zoom.us/v2/users/class%2Bhost%40example.org/recordings');

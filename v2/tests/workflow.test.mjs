@@ -19,8 +19,11 @@ function fixture(t) {
   const gmail = {
     draft: async (token, payload) => {
       calls.drafts++; assert.equal(token, session.accessToken); assert.equal(payload.owner, session.email);
-      assert.deepEqual(payload.recipients, ['student@example.com']); assert.match(payload.html, /cid:banner/);
-      assert.equal(payload.bannerBytes[0], 255); return {id: 'draft1', messageId: calls.currentMessage};
+      assert.deepEqual(payload.recipients, ['student@example.com']);
+      // Recipients load the banner from a public address; nothing is embedded for Gmail to turn into a private link.
+      assert.match(payload.html, /src="https:\/\/class\.example\.com\/v2\/assets\/\w+\.jpg"/);
+      assert.doesNotMatch(payload.html, /cid:/); assert.equal(payload.bannerBytes, undefined);
+      return {id: 'draft1', messageId: calls.currentMessage};
     },
     beginAttachmentUpload: async () => { calls.sessions++; return {uploadUrl: 'https://gmail.googleapis.com/upload/session-secret'}; },
     getMessageId: async () => calls.currentMessage,
@@ -79,7 +82,7 @@ test('a lost provider reply is never replayed, including after the workflow rest
 test('attachment updates require Google confirmation, reuse the draft, and never persist upload access', async t => {
   const {workflow, store, calls} = fixture(t), id = randomUUID();
   const result = await workflow.prepareDraft(id, resources, session);
-  assert.equal(result.attachment.bannerUrl, '/v2/assets/resources.jpg');
+  assert.equal(result.attachment.bannerUrl, undefined); // no banner to embed
   assert.doesNotMatch(JSON.stringify(store.getOperation(id)), /session-secret|server-only-token/);
   await assert.rejects(workflow.finishDraft(id, 'forged', session), /not confirmed/);
   assert.equal(store.classes('IELTS').length, 0);

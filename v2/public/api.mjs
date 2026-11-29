@@ -51,12 +51,16 @@ export function draftRequests({origin, rpc: post = rpc, fetch: get = fetch, uplo
         if (!attachment) { pending = null; return ready; } // Completed requests need no upload, even when files were selected.
         if (!files.length) throw new Error('The files for this draft are not available in this tab.');
         const {uploadUrl, owner, recipients, subject, text, html, bannerUrl} = attachment;
-        const banner = new URL(bannerUrl, origin);
-        if (!bannerUrl || banner.origin !== origin || !/^https?:$/.test(banner.protocol) || banner.username || banner.password) {
-          throw new Error('Invalid draft banner address.');
+        // Drafts now link the banner from a public address; embed one only if the server still asks for it.
+        let bannerBytes;
+        if (bannerUrl !== undefined) {
+          const banner = new URL(bannerUrl, origin);
+          if (!bannerUrl || banner.origin !== origin || !/^https?:$/.test(banner.protocol) || banner.username || banner.password) {
+            throw new Error('Invalid draft banner address.');
+          }
+          const response = await checkResponse(await get(banner.href, {mode: 'same-origin', credentials: 'same-origin', redirect: 'error'}));
+          bannerBytes = new Uint8Array(await response.arrayBuffer());
         }
-        const response = await checkResponse(await get(banner.href, {mode: 'same-origin', credentials: 'same-origin', redirect: 'error'}));
-        const bannerBytes = new Uint8Array(await response.arrayBuffer());
         const {messageId} = await upload(uploadUrl, {owner, recipients, subject, text, html, bannerBytes}, op.files);
         if (!messageId || typeof messageId !== 'string') throw new Error('Gmail did not confirm the attachment update.');
         op.messageId = messageId;
@@ -424,6 +428,7 @@ function startUI() {
       ? 'In Zoom: Meetings › your class › Copy invitation, then paste it here'
       : 'Paste the recording share link (and its passcode, if it has one)';
     $('zTitle').placeholder = kind === 'test' ? 'Such as Full mock test 3' : 'Such as Writing Task 2';
+    $('title').placeholder = kind === 'live' ? 'Same as the Zoom meeting' : 'Same as the recording';
     $('pasteLive').hidden = kind !== 'live';
     $('whereRow').hidden = kind !== 'test';
     $('whereZoom').hidden = !zoomOn;
@@ -599,6 +604,7 @@ function startUI() {
         l.querySelector('input').onchange = () => { renderChosen(); closePicker(); schedule(0); };
         l.querySelector('b').textContent = x.title;
         l.querySelector('div span').textContent = recMeta(x);
+        if (x.protected === false) { const w = document.createElement('span'); w.className = 'lockwarn'; w.textContent = ' · No passcode'; l.querySelector('div span').append(w); }
         list.append(l);
       });
       renderChosen(); filterRecs();
@@ -642,7 +648,7 @@ function startUI() {
       box.append(l);
     });
     // The batch's own time is a fourth button only when the row has room for it on one line.
-    if (box.children.length > 3 && box.scrollWidth > box.clientWidth) box.lastElementChild.remove();
+    if (box.children.length > 3 && (matchMedia('(max-width: 479px)').matches || box.scrollWidth > box.clientWidth)) box.lastElementChild.remove();
     markQuick();
   }
   // "Ends 10:30 PM" next to the length: no adding up in your head.
@@ -729,15 +735,18 @@ function startUI() {
     if (url) el.href = url; else el.removeAttribute('href');
     el.hidden = !url;
   }
-  function hideReady() { $('readyCard').hidden = true; $('themeSwitch').hidden = false; $('previewTitle').textContent = 'Email preview'; sampleShown = ''; schedule(0); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  function hideReady() { $('readyOpen').hidden = true; $('sendBtn').hidden = false; $('readyCard').hidden = true; $('themeSwitch').hidden = false; $('previewTitle').textContent = 'Email preview'; sampleShown = ''; schedule(0); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   function showReady(r, opened) {
     const card = $('readyCard');
-    $('readyText').textContent = 'Draft saved for ' + plural(r.count, 'student') + '. Nothing was sent.';
+    // What happened, in one sentence: no separate checklist.
+    const extras = [r.zoom && 'a new Zoom meeting and link', r.files && plural(r.files, 'file') + ' attached'].filter(Boolean);
+    $('readyText').textContent = 'Saved in your Gmail drafts for ' + plural(r.count, 'student') + (extras.length ? ', with ' + extras.join(' and ') : '') + '. Nothing was sent.';
     $('readyOpenLabel').textContent = opened ? 'Open the draft again' : 'Open the draft in Gmail';
-    setGmailLink($('readyOpen'), r.draftUrl, true);
     setGmailLink($('readyWeb'), r.draftsUrl, false);
     $('checkDrafts').hidden = true;
-    $('sendBar').hidden = true;
+    // The main action stays in the bar fixed at the bottom, so it is always in reach.
+    setGmailLink($('readyOpen'), r.draftUrl, true);
+    $('sendBtn').hidden = true; $('progress').hidden = true; $('sendBar').hidden = !gmailLink(r.draftUrl, true);
     $('previewTitle').textContent = 'The email waiting in Gmail'; $('sampleTag').hidden = true;
     $('themeSwitch').hidden = true; // this draft is already saved in its theme
     $('subject').innerHTML = 'Subject <b></b>'; $('subject').querySelector('b').textContent = r.subject;
@@ -752,6 +761,7 @@ function startUI() {
     const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src " + location.origin + "/v2/assets/; base-uri 'none'; form-action 'none'";
     // Links in the preview open in a new tab, so the preview itself never changes.
     frame.onload = () => fitFrame(frame);
+    html = html.replace(/src="https?:\/\/[^"]*\/(?:v2|apps-script)\/assets\/(\w+)\.jpg"/g, 'src="/v2/assets/$1.jpg"');
     frame.srcdoc = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '"><base target="_blank"><body style="margin:0">' + html + '</body>';
   }
   // The preview is as tall as the email, so only the page scrolls. Readable because the
@@ -763,7 +773,13 @@ function startUI() {
     frame.style.height = '0px';
     frame.style.height = doc.documentElement.scrollHeight + 'px';
   }
-  addEventListener('resize', () => fitFrame($('frame')));
+  // Refit whenever the preview's width changes (window resize, a scrollbar appearing): the email reflows with
+  // width, so its height changes too. Height-only changes are ignored, so fitting cannot loop.
+  let fitWidth = 0;
+  new ResizeObserver(([entry]) => {
+    const w = Math.round(entry.contentRect.width);
+    if (w !== fitWidth) { fitWidth = w; fitFrame($('frame')); }
+  }).observe($('frame'));
   // Before the class is filled in, the preview shows a sample of the email so its look is always visible.
   const samples = {};
   let sampleShown = '';
@@ -834,6 +850,7 @@ function startUI() {
       $('subject').innerHTML = 'Subject <b></b>'; $('subject').querySelector('b').textContent = p.subject;
       setFrame($('frame'), p.html);
       showKit(p.copy);
+      if (kind === 'recorded' && chosenRec()?.protected === false) $('state').textContent = 'This recording has no passcode, so anyone with the link can watch it. Turn on a passcode in Zoom (Recordings › Share) before sending.';
       $('sendLabel').textContent = drafts.retryable ? 'Try again' : 'Open in Gmail · ' + plural(p.count, 'student');
       $('sendBtn').disabled = p.count === 0;
       $('sendBar').hidden = false;
@@ -904,7 +921,7 @@ function startUI() {
     }
     unsay(); $('state').textContent = '';
     list.hidden = true;
-    showSteps($('readyDone'), steps, 'done');
+    ready.files = files.length;
     showReady(ready, openDraft(ready.draftUrl));
     ['invite', 'title', 'zTitle', 'tip', 'testLink', 'resTitle', 'resNote', 'linkIn', 'breakNote', 'msgTitle', 'msgText'].forEach(id => { $(id).value = ''; });
     pasted.live = pasted.recorded = '';

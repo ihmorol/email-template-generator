@@ -36,8 +36,8 @@ async function readArgs(req) {
   return args;
 }
 
-export async function createApp({origin, auth, gmail, zoom, store}) {
-  const workflow = createWorkflow({origin, gmail, zoom, store});
+export async function createApp({origin, auth, gmail, zoom, store, assetBase}) {
+  const workflow = createWorkflow({origin, gmail, zoom, store, assetBase});
   // ponytail: thumbnails live in memory (about 10 KB each); a restart makes them again.
   const thumbs = new Map();
   const thumbnail = id => {
@@ -144,7 +144,11 @@ async function start() {
   const store = createStore(e.DATABASE_PATH);
   const auth = createAuth({origin, store, tokenKey: e.TOKEN_KEY, ownerEmail: e.OWNER_EMAIL, clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET});
   const zoom = createZoom({account: e.ZOOM_ACCOUNT_ID, id: e.ZOOM_CLIENT_ID, secret: e.ZOOM_CLIENT_SECRET, host: e.ZOOM_HOST_EMAIL});
-  const app = await createApp({origin, auth, store, zoom, gmail: createGmail({origin})});
+  // Email banners must load for every recipient: this site's own address once it is public HTTPS, otherwise
+  // the copies in the public GitHub repository. EMAIL_ASSET_BASE overrides both.
+  const local = !/^https:/.test(origin) || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(origin);
+  const assetBase = e.EMAIL_ASSET_BASE || (local ? 'https://raw.githubusercontent.com/ihmorol/email-template-generator/main/apps-script/assets/' : origin + '/v2/assets/');
+  const app = await createApp({origin, auth, store, zoom, assetBase, gmail: createGmail({origin})});
   app.on('close', () => store.close());
   const port = Number(e.PORT || 3000);
   app.listen(port, e.LISTEN_HOST || '127.0.0.1', () => console.log('Class mail V2 listening on port ' + port));

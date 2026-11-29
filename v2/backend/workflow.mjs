@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import mail from './mail.cjs';
 
 const assets = new Set(['live', 'recorded', 'reminder', 'resources', 'noclass', 'notice', 'test']);
@@ -27,7 +26,7 @@ function validateForm(form) {
   if (total > 18 * 1024 * 1024) throw new Error('Attachments must total 18 MiB or less.');
 }
 
-export function createWorkflow({store, zoom, gmail, origin}) {
+export function createWorkflow({store, zoom, gmail, origin, assetBase = origin + '/v2/assets/'}) {
   const busy = new Set();
   async function exclusive(id, action) {
     if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid draft request.');
@@ -43,7 +42,7 @@ export function createWorkflow({store, zoom, gmail, origin}) {
   };
   const ZOOM_UNSURE = 'Zoom didn’t confirm the meeting. Look in your Zoom meetings: if it is there, paste its invitation instead. If not, press Make a new draft.';
   const GMAIL_UNSURE = 'Gmail didn’t confirm this draft. Look in Gmail Drafts: if the email is there, use it. If not, press Make a new draft.';
-  const options = form => ({classes: store.classes(form.batch), bannerBase: origin + '/v2/assets/'});
+  const options = form => ({classes: store.classes(form.batch), bannerBase: assetBase});
   function roster(name) {
     const to = store.recipients(name);
     if (!to.length) throw new Error('Add student emails to the batch first.');
@@ -94,10 +93,9 @@ export function createWorkflow({store, zoom, gmail, origin}) {
     const m = d.mail;
     const payload = {owner: session.email, recipients: d.recipients, subject: m.subject, text: m.text, html: m.html};
     if (!d.draftId) {
-      const bannerBytes = await readFile(bannerPath(m.banner));
       save('creatingDraft');
       let draft;
-      try { draft = await gmail.draft(session.accessToken, {...payload, bannerBytes}); } catch (e) {
+      try { draft = await gmail.draft(session.accessToken, payload); } catch (e) {
         if (e.notCreated) { save('built'); throw e; }
         throw unsure(session, GMAIL_UNSURE, e);
       }
@@ -114,7 +112,7 @@ export function createWorkflow({store, zoom, gmail, origin}) {
       }
       const {uploadUrl} = await gmail.beginAttachmentUpload(session.accessToken, d.draftId);
       save('awaitingFiles');
-      return {...ready(op, session.email), attachment: {...payload, uploadUrl, bannerUrl: '/v2/assets/' + m.banner + '.jpg'}};
+      return {...ready(op, session.email), attachment: {...payload, uploadUrl}};
     }
     complete(op, d.messageId);
     return ready(op, session.email);

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 
 // One small JPEG from a recording, read with HTTP range requests (not the whole video).
 // ponytail: the token is an ffmpeg argument, visible to other local users of the server; fine for a one-user host.
@@ -137,6 +138,10 @@ export function createZoom({ account, id, secret, host, fetchImpl = fetch, grabF
     try {
       body = await api(auth, `${userPath}/meetings`, 'meeting creation', {
         topic: title, type: 2, start_time: `${start}:00`, timezone: 'Asia/Dhaka', duration: minutes,
+        // Paid private classes: always a passcode, nobody in before the host, muted on entry. The account's own
+        // waiting-room setting is left as it is (neither forced on nor switched off).
+        password: String(randomInt(10_000_000, 100_000_000)),
+        settings: { join_before_host: false, mute_upon_entry: true, private_meeting: true },
       });
     } catch (error) {
       if (error.status >= 400 && error.status < 500 && error.status !== 408) error.notCreated = true;
@@ -164,7 +169,8 @@ export function createZoom({ account, id, secret, host, fetchImpl = fetch, grabF
         && /^[\w-]{1,128}$/.test(text(f.id)) && /^https:\/\/([\w-]+\.)*zoom\.us\//.test(text(f.download_url)));
       if (video) videos.set(video.id, { url: video.download_url, minutes: Number(item.duration) || 0 });
       rows.push({ title: text(item.topic) || 'Class recording', start: new Date(time + 6 * 3_600_000).toISOString().slice(0, 16),
-        minutes: Number(item.duration) || 0, link, passcode: item.recording_play_passcode ? '' : text(item.password), ...(video && { thumb: video.id }) });
+        minutes: Number(item.duration) || 0, link, passcode: item.recording_play_passcode ? '' : text(item.password),
+        protected: Boolean(text(item.password) || text(item.recording_play_passcode)), ...(video && { thumb: video.id }) });
     }
     return rows.sort((a, b) => b.start.localeCompare(a.start));
   }

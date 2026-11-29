@@ -137,3 +137,13 @@ test('RPC posts positional JSON and explains an expired session', async t => {
   // The toast adds a "Sign in again" button, so the text no longer says to reload.
   await assert.rejects(rpc('pageData', []), e => e.status === 401 && /signed out.*sign in again/i.test(e.message));
 });
+
+test('an attachment draft without a banner address uploads without fetching or embedding a banner', async () => {
+  const files = [new File(['data'], 'a.pdf')], uploads = [];
+  const { bannerUrl, ...noBanner } = attachment;
+  const drafts = draftRequests({origin, rpc: async fn => fn === 'prepareDraft' ? {...result, attachment: noBanner} : result,
+    fetch: assert.fail, upload: async (url, mail, f) => { uploads.push(mail); return {messageId: 'm2'}; }});
+  await drafts.run({type: 'resources', files: fileMetadata(files)}, files);
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].bannerBytes, undefined);
+});
