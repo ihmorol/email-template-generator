@@ -116,12 +116,21 @@ async function meeting(title, start, minutes, { real, createMeeting }) {
   return { link: requireUrl(m.join_url, 'meeting link'), id, meetingId: fmtId_(id), passcode: field(m.password, 'passcode', 256) };
 }
 
+// Students type or paste the passcode: when the email shows it, it is taken out of a Zoom link. Without a
+// passcode to show, the link keeps it, or students could not get in at all. Outside links are untouched.
+function typedLink_(link, passcode) {
+  const u = passcode && link ? URL.parse(link) : null;
+  if (!u || !/(^|\.)zoom\.(us|com)$/.test(u.hostname)) return link;
+  u.searchParams.delete('pwd');
+  return u.href;
+}
+
 function pasted(form, live) {
   const p = parseInvite(form.invite);
   if (!p.link) throw new Error(live ? 'Paste a Zoom invitation with a web link.' : 'Paste the recording link.');
   const title = field(form.title, 'title', 256) || p.topic || (live ? 'IELTS live class' : 'IELTS class recording');
   return {
-    d: { title, time: p.time, link: p.link, passcode: p.passcode, meetingId: live && p.meetingId,
+    d: { title, time: p.time, link: typedLink_(p.link, p.passcode), passcode: p.passcode, meetingId: live && p.meetingId,
       button: live ? 'Join the class' : 'Watch the recording', subjectParts: [clip_(title)],
       preview: live ? title + (p.time ? ' · ' + p.time : '') + '. Join the live class on Zoom from this email.' : 'The recording of ' + title + ' is ready. Watch it any time from this email.' },
     log: live ? { 'Meeting ID': p.meetingId.replace(/\D/g, ''), Link: p.link, Passcode: p.passcode } : { Link: p.link },
@@ -150,7 +159,7 @@ async function timedMail(form, ctx, test) {
     : { link: requireUrl(form.testLink, 'test link'), id: '', meetingId: '', passcode: '' };
   const time = whenText_(start);
   return {
-    d: { title, time: rangeText_(start, minutes), when: { start, minutes }, subjectParts: [typed && clip_(typed), shortWhen_(start)], link: m.link,
+    d: { title, time: rangeText_(start, minutes), when: { start, minutes }, subjectParts: [typed && clip_(typed), shortWhen_(start)], link: typedLink_(m.link, m.passcode),
       preview: title + ' · ' + rangeText_(start, minutes).replace(/^(\w{3}), /, '$1 ').replace(' · ', ', ').replace(' (Bangladesh time)', '') + '. ' +
         (!test ? 'Join the live class on Zoom from this email.' : where === 'zoom' ? 'Join the test room from this email.' : 'Open the test from this email.'),
       meetingId: m.meetingId, passcode: m.passcode, checklist: test && TEST_CHECKLIST,
@@ -180,7 +189,7 @@ function reminder(form, { classes, batch }) {
   const mins = integer(c['Planned min'] || 60, 'class duration', 1, 7 * 24 * 60);
   if (epochOfLocal_(start) + mins * 60_000 < Date.now()) throw new Error('That class has already ended.');
   const title = field(c.Title, 'class title', 256, { required: true });
-  const link = requireUrl(c.Link, 'class link'), lead = startsText_(start);
+  const link = typedLink_(requireUrl(c.Link, 'class link'), field(c.Passcode, 'passcode', 256)), lead = startsText_(start);
   const meetingId = Number.isSafeInteger(c['Meeting ID']) ? String(c['Meeting ID']) : c['Meeting ID'];
   return {
     d: { title, time: whenText_(start), when: { start, minutes: mins }, note: startsText_(start, true), link, meetingId: fmtId_(field(meetingId, 'meeting ID', 64)), passcode: field(c.Passcode, 'passcode', 256),
@@ -505,7 +514,7 @@ function emailHtml_(d, img) {
   const table = (style, inner) => '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"' + (style ? ' style="' + style + '"' : '') + '>' + inner + '</table>';
   const code = (label, value) => value
     ? '<tr><td style="padding:6px 12px 6px 0;color:#5B6478;font-size:14px;white-space:nowrap">' + label + '</td>' +
-      '<td class="c-val" align="right" style="padding:6px 0;color:#0A1226;font-size:17px;font-weight:600;font-family:' + mono + ';letter-spacing:0.02em">' + esc_(value) + '</td></tr>'
+      '<td class="c-val" align="right" style="padding:6px 0;color:#0A1226;font-size:17px;font-weight:600;font-family:' + mono + ';letter-spacing:0.02em;-webkit-user-select:all;user-select:all">' + esc_(value) + '</td></tr>'
     : '';
   const pill = href => '<a href="' + esc_(href) + '" style="display:inline-block;margin:0 8px 0 0;padding:9px 18px;border-radius:999px;font-size:14px;font-weight:600;text-decoration:none;' +
     'background:#2563EB;color:#FFFFFF">Open</a>';
