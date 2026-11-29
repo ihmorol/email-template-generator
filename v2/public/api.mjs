@@ -71,7 +71,7 @@ export function draftRequests({origin, rpc: post = rpc, fetch: get = fetch, uplo
       throw e;
     } finally { busy = false; }
   }
-  return {run, observe, get retryable() { return !!pending; }, get draftsUrl() { return pending?.ready?.draftsUrl; }};
+  return {run, observe, get retryable() { return !!pending; }, get draftsUrl() { return pending?.ready?.draftsUrl; }, get id() { return pending?.id; }};
 }
 
 export function gmailLink(value, exact) {
@@ -497,29 +497,88 @@ function startUI() {
   $('drop').addEventListener('drop', e => { e.preventDefault(); addFiles(e.dataTransfer.files); });
   $('linkIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } });
 
+  // ---- recording picker: the form shows one chooser row; the full list opens in a pop-up ----
+  const recSheet = $('recSheet');
+  // Non-breaking spaces keep "10:00 PM" and "1 h 52 min" whole on narrow screens.
+  const recMeta = x => (whenShort(x.start) + (x.minutes ? ' · ' + hours(x.minutes) : '')).replace(/(\d) (AM|PM|h|min)/g, '$1 $2').replace(/ (\d+ min)/, ' $1');
+  function thumbFor(x) {
+    const box = document.createElement('span'); box.className = 'thumb'; box.innerHTML = svg(ICON.recorded);
+    if (x?.thumb) {
+      const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
+      img.onerror = () => img.remove();
+      img.src = '/v2/thumb/' + encodeURIComponent(x.thumb) + '.jpg';
+      box.append(img);
+    }
+    return box;
+  }
+  // What the chooser says depends only on the list state and the pick: nothing to remember.
+  function renderChosen(note) {
+    const x = chosenRec(), btn = $('recChoose');
+    btn.classList.toggle('empty-pick', !x);
+    $('recChosenThumb').replaceChildren(...thumbFor(x).childNodes);
+    $('recChosenTitle').textContent = x ? x.title : 'Choose a recording';
+    btn.setAttribute('aria-label', x ? 'Recording: ' + x.title + '. Change' : 'Choose a recording');
+    $('recChosenMeta').textContent = x ? recMeta(x) : note || (recs && recs.length ? recs.length + ' recordings from the last 30 days' : 'From your Zoom cloud, last 30 days');
+  }
+  function openPicker() {
+    if (recs === null) loadRecs();
+    $('recSearch').value = ''; filterRecs();
+    recSheet.classList.remove('closing'); recSheet.showModal();
+    // On phones the keyboard would cover the list; focus the search only with a mouse or trackpad.
+    if (matchMedia('(pointer: fine)').matches) $('recSearch').focus();
+    else recSheet.querySelector('input[name=rec]:checked')?.closest('.rec').scrollIntoView({block: 'center'});
+  }
+  function closePicker() {
+    if (!recSheet.open) return;
+    recSheet.classList.add('closing');
+    setTimeout(() => { recSheet.close(); recSheet.classList.remove('closing'); $('recChoose').focus(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 190);
+  }
+  function filterRecs() {
+    const words = $('recSearch').value.toLowerCase().split(/s+/).filter(Boolean);
+    let shown = 0;
+    $('recList').querySelectorAll('.rec').forEach(row => {
+      const hit = words.every(w => row.textContent.toLowerCase().includes(w));
+      row.hidden = !hit; shown += hit;
+    });
+    $('recNone').hidden = !(recs && recs.length && !shown);
+  }
+  $('recChoose').addEventListener('click', openPicker);
+  $('closeRecSheet').addEventListener('click', closePicker);
+  $('recSearch').addEventListener('input', filterRecs);
+  recSheet.addEventListener('cancel', e => { e.preventDefault(); closePicker(); });
+  recSheet.addEventListener('click', e => {
+    if (e.target !== recSheet) return;
+    const r = recSheet.getBoundingClientRect();
+    if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) closePicker();
+  });
+
   function loadRecs() {
     recs = [];
     $('recList').innerHTML = '<p class="empty">Loading your Zoom recordings…</p>';
+    renderChosen('Loading your Zoom recordings…');
     call('recentRecordings', [], r => {
       recs = r;
       const list = $('recList'); list.innerHTML = '';
-      if (!r.length) { list.innerHTML = '<p class="empty">No Zoom recordings from the last 30 days. Paste a recording link instead.</p>'; return; }
+      if (!r.length) {
+        list.innerHTML = '<p class="empty">No Zoom recordings from the last 30 days. Paste a recording link instead.</p>';
+        return renderChosen('No Zoom recordings from the last 30 days. Paste a link instead.');
+      }
       r.forEach((x, i) => {
         const l = document.createElement('label'); l.className = 'rec';
-        l.innerHTML = '<input type="radio" name="rec"><span class="thumb">' + svg(ICON.recorded) + '</span><div><b></b><span></span></div>';
-        if (x.thumb) {
-          const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
-          img.onerror = () => img.remove();
-          img.src = '/v2/thumb/' + encodeURIComponent(x.thumb) + '.jpg';
-          l.querySelector('.thumb').append(img);
-        }
+        l.innerHTML = '<input type="radio" name="rec"><div><b></b><span></span></div>';
+        l.insertBefore(thumbFor(x), l.querySelector('div'));
         l.querySelector('input').value = i;
-        l.querySelector('input').onchange = () => schedule(0);
+        l.querySelector('input').onchange = () => { renderChosen(); closePicker(); schedule(0); };
         l.querySelector('b').textContent = x.title;
-        l.querySelector('div span').textContent = whenShort(x.start) + (x.minutes ? ' · ' + hours(x.minutes) : '');
+        l.querySelector('div span').textContent = recMeta(x);
         list.append(l);
       });
-    }, null, e => { recs = null; $('recList').innerHTML = ''; const p = document.createElement('p'); p.className = 'empty'; p.textContent = (e.message || e) + ' Paste a link instead.'; $('recList').append(p); });
+      renderChosen(); filterRecs();
+    }, null, e => {
+      recs = null; $('recList').innerHTML = '';
+      const p = document.createElement('p'); p.className = 'empty'; p.textContent = (e.message || e) + ' Paste a link instead.'; $('recList').append(p);
+      renderChosen((e.message || e) + ' Paste a link instead.');
+    });
   }
   function whenShort(s) {
     if (!s) return '';
@@ -755,16 +814,43 @@ function startUI() {
       $('sendLabel').textContent = drafts.retryable ? 'Try again' : 'Open in Gmail · ' + plural(p.count, 'student');
       $('sendBtn').disabled = p.count === 0;
       $('sendBar').hidden = false;
+      if (!drafting) $('progress').hidden = true; // a new form: the last attempt's steps no longer apply
     }, null, e => { if (my === seq) $('state').textContent = e.message || String(e); });
   }
+  // ---- live steps: what is happening now, in plain words, read from the server ----
+  function draftSteps(f, files) {
+    const steps = [];
+    if ((f.type === 'live' && f.source === 'zoom') || (f.type === 'test' && f.where !== 'link')) {
+      steps.push({key: 'zoom', doing: 'Creating the Zoom meeting', ok: 'Zoom meeting and link ready'});
+    }
+    steps.push({key: 'gmail', doing: 'Saving the email to your Gmail drafts', ok: 'Saved in your Gmail drafts'});
+    if (files.length) steps.push({key: 'files', doing: 'Attaching ' + plural(files.length, 'file'), ok: plural(files.length, 'file') + ' attached'});
+    return steps;
+  }
+  function showSteps(list, steps, at, failed) {
+    const i = at === 'waiting' ? 0 : steps.findIndex(x => x.key === at) < 0 ? steps.length : steps.findIndex(x => x.key === at);
+    list.replaceChildren(...steps.map((x, n) => {
+      const li = document.createElement('li');
+      li.className = n < i ? 'ok' : n === i ? (failed ? 'bad' : 'doing') : '';
+      li.textContent = n < i ? x.ok : n === i && failed ? x.doing + ': not finished' : x.doing + (n === i ? '…' : '');
+      return li;
+    }));
+  }
+
   async function doSend() {
     const btn = $('sendBtn');
     if (drafting || btn.disabled || $('sendBar').hidden) return;
     const files = activeFiles().slice(), f = form();
     const openDraft = reserveGmailTab();
     drafting = true; clearTimeout(timer); ++seq;
-    btn.disabled = true; btn.classList.add('busy'); $('sendLabel').textContent = 'Preparing draft…';
-    $('state').textContent = 'Preparing your Gmail draft. Nothing will be sent.';
+    btn.disabled = true; btn.classList.add('busy'); $('sendLabel').textContent = 'Working on it…';
+    $('state').textContent = 'Nothing will be sent. You send it yourself from Gmail.';
+    const steps = draftSteps(f, files), list = $('progress');
+    let at = 'waiting', live = true;
+    showSteps(list, steps, at); list.hidden = false;
+    const poll = setInterval(() => {
+      if (drafts.id) rpc('draftStatus', [drafts.id]).then(st => { if (live && st !== at) showSteps(list, steps, at = st); }, () => {});
+    }, 600);
     // Keep the reviewed form stable while prepare, direct-to-Gmail upload and finish run.
     const controls = document.querySelectorAll('.top, #send > .card');
     controls.forEach(el => { el.inert = true; });
@@ -772,6 +858,8 @@ function startUI() {
     try {
       ready = await drafts.run(f, files);
     } catch (e) {
+      live = false; clearInterval(poll);
+      showSteps(list, steps, at, true);
       openDraft(); // No confirmed draft: close the waiting tab without navigating it.
       // Warn about a half-made draft only when Gmail did make one (an attachment step failed).
       const partial = drafts.draftsUrl ? ' The draft is in Gmail but may be missing its files. Check it before sending.' : '';
@@ -781,10 +869,13 @@ function startUI() {
       $('state').scrollIntoView({block: 'center', behavior: 'smooth'});
       return;
     } finally {
+      live = false; clearInterval(poll);
       drafting = false; controls.forEach(el => { el.inert = false; });
       btn.disabled = false; btn.classList.remove('busy');
     }
     $('msg').hidden = true; $('state').textContent = '';
+    list.hidden = true;
+    showSteps($('readyDone'), steps, 'done');
     showReady(ready, openDraft(ready.draftUrl));
     ['invite', 'title', 'zTitle', 'tip', 'testLink', 'resTitle', 'resNote', 'linkIn', 'breakNote', 'msgTitle', 'msgText'].forEach(id => { $(id).value = ''; });
     titleTouched = false;
@@ -792,6 +883,7 @@ function startUI() {
     off = ''; backDay = ''; remPick = ''; lastReason = '';
     resetWhen();
     document.querySelectorAll('input[name=rec],input[name=reason]').forEach(r => { r.checked = false; });
+    renderChosen();
     refresh();
   }
   function sendTo(name) { closeSheet(); store('lastBatch', name); renderChips(name); fillTitle(); go(KIND[kind].tab); applyMode(); }

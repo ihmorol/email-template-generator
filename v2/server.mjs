@@ -70,6 +70,7 @@ export async function createApp({origin, auth, gmail, zoom, store}) {
     sampleEmail: kind => mail.sampleEmail(kind),
     preview: form => workflow.preview(form),
     prepareDraft: (id, form, session) => workflow.prepareDraft(id, form, session),
+    draftStatus: id => workflow.status(id),
     finishDraft: (id, messageId, session) => workflow.finishDraft(id, messageId, session),
   }));
   return createServer({requestTimeout: 30000, headersTimeout: 15000}, async (req, res) => {
