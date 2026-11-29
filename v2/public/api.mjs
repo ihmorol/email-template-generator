@@ -1,6 +1,6 @@
 import { uploadAttachments } from './attachments.mjs';
 
-const expired = 'Your session expired. Reload this page and sign in again. Reselect any files after reload.';
+const expired = 'You are signed out. Sign in again to continue; choose any files again afterwards.';
 async function checkResponse(response) {
   if (response.ok) return response;
   let message = `The request failed (${response.status}).`, extra = {};
@@ -116,6 +116,7 @@ function startUI() {
   let drafting = false;
   let titleTouched = false, batches = [], zoomOn = false, recsOn = false, kind = 'live', paste = { live: false, recorded: false }, recs = null, kit = null, timer, seq = 0;
   let templates = [];
+  const pasted = { live: '', recorded: '' };
   let res = [], links = [], off = '', backDay = '', remPick = '', lastReason = '', lenFor = '';
   let day = '', clock = '', stack = [], picked = '', detailName = '', detailEmails = [], editingName = '', lastCheck = { emails: [], skipped: [] }, checkTimer, checkSeq = 0;
   const $ = id => document.getElementById(id);
@@ -140,8 +141,9 @@ function startUI() {
   $('copySubject').addEventListener('click', () => copySubject());
   $('copyStudents').addEventListener('click', () => copyStudents());
   $('sendBtn').addEventListener('click', () => doSend());
+  addEventListener('beforeunload', e => { if (drafting || res.length || editDirty()) { e.preventDefault(); e.returnValue = ''; } });
   $('newBatch').addEventListener('click', () => openEdit(''));
-  $('closeSheet').addEventListener('click', () => back());
+  $('closeSheet').addEventListener('click', () => guard(back));
   $('batchDraft').addEventListener('click', () => sendTo(detailName));
   $('editEmails').addEventListener('click', () => openEdit(detailName));
   $('copyDetail').addEventListener('click', () => copyEmails(detailEmails));
@@ -190,18 +192,30 @@ function startUI() {
   const store = (k, v) => { try { v === undefined ? localStorage.removeItem(pref(k)) : localStorage.setItem(pref(k), v); } catch (e) {} };
   const read = k => { try { return localStorage.getItem(pref(k)) || ''; } catch (e) { return ''; } };
 
-  function say(text, ok) {
-    const inSheet = stack.length > 0;
-    const m = $(inSheet ? 'sheetMsg' : 'msg'); m.textContent = text; m.className = 'msg ' + (ok ? 'ok' : 'err'); m.hidden = false;
-    if (inSheet) $('sheetBody').scrollTo({ top: 0, behavior: 'smooth' }); else window.scrollTo({ top: 0, behavior: 'smooth' });
+  // One message at a time, as a toast where the eye already is: no page jump. Successes fade after a few
+  // seconds; errors stay until closed. Inside an open sheet the toast goes in the sheet, above its backdrop.
+  function say(text, ok, action) {
+    const host = document.querySelector('dialog[open]') || document.body;
+    let box = host.querySelector(':scope > .toasts');
+    if (!box) { box = document.createElement('div'); box.className = 'toasts'; box.setAttribute('aria-live', 'polite'); host.append(box); }
+    const t = document.createElement('div');
+    t.className = 'toast ' + (ok ? 'ok' : 'err'); t.setAttribute('role', ok ? 'status' : 'alert');
+    const p = document.createElement('span'); p.className = 'toast-text'; p.textContent = text; t.append(p);
+    if (action) { const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = action.label; b.onclick = action.run; t.append(b); }
+    const x = document.createElement('button'); x.className = 'toast-x'; x.setAttribute('aria-label', 'Close message');
+    x.innerHTML = svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'); x.onclick = () => t.remove(); t.append(x);
+    document.querySelectorAll('.toasts').forEach(b => b.replaceChildren());
+    box.append(t);
+    if (ok) setTimeout(() => t.remove(), 4500);
   }
+  const unsay = () => document.querySelectorAll('.toasts').forEach(b => b.replaceChildren());
   function call(fn, args, onOk, btn, onFail) {
     if (btn) { btn.disabled = true; btn.classList.add('busy'); }
     const done = () => { if (btn) { btn.disabled = false; btn.classList.remove('busy'); } };
     rpc(fn, args).then(r => { done(); onOk(r); }).catch(e => {
       done();
       if (onFail) onFail(e);
-      if (!onFail || e.status === 401) say(e.message, false);
+      if (!onFail || e.status === 401) say(e.message, false, e.status === 401 ? { label: 'Sign in again', run: () => location.reload() } : null);
     });
   }
 
@@ -293,7 +307,7 @@ function startUI() {
   const sheet = $('sheet');
   function showSheet(view, title) {
     $('detail').hidden = view !== 'detail'; $('edit').hidden = view !== 'edit';
-    $('sheetTitle').textContent = title; $('sheetMsg').hidden = true; $('sheetBody').scrollTop = 0;
+    $('sheetTitle').textContent = title; $('sheetBody').scrollTop = 0; $('discardAsk').hidden = true;
     if (!sheet.open) { sheet.classList.remove('closing'); sheet.showModal(); }
   }
   function openDetail(name) { stack.push({ view: 'detail', name }); renderDetail(name); }
@@ -310,11 +324,20 @@ function startUI() {
     sheet.classList.add('closing');
     setTimeout(() => { sheet.close(); sheet.classList.remove('closing'); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 190);
   }
-  sheet.addEventListener('cancel', e => { e.preventDefault(); back(); });
+  let editLoaded = '', leaving = null;
+  const editDirty = () => stack.at(-1)?.view === 'edit' && ($('bName').value.trim() !== editingName || $('bEmails').value !== editLoaded);
+  function guard(leave) {
+    if (!editDirty()) return leave();
+    leaving = leave; $('discardAsk').hidden = false;
+    $('discardAsk').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); $('keepEditing').focus();
+  }
+  $('keepEditing').addEventListener('click', () => { $('discardAsk').hidden = true; leaving = null; $('bEmails').focus(); });
+  $('discardYes').addEventListener('click', () => { $('discardAsk').hidden = true; const go = leaving; leaving = null; editLoaded = $('bEmails').value; editingName = $('bName').value.trim(); go?.(); });
+  sheet.addEventListener('cancel', e => { e.preventDefault(); guard(back); });
   sheet.addEventListener('click', e => {
     if (e.target !== sheet) return;
     const r = sheet.getBoundingClientRect();
-    if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) closeSheet();
+    if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) guard(closeSheet);
   });
 
   // ---- screens ----
@@ -323,7 +346,7 @@ function startUI() {
     const send = view !== 'batches';
     $('send').hidden = !send; $('batches').hidden = send;
     [['navClass', 'class'], ['navNotice', 'notice'], ['navBatches', 'batches']].forEach(([id, v]) => $(id).classList.toggle('on', v === view));
-    $('msg').hidden = true;
+    unsay();
     if (send) {
       store('tab', view);
       if (KIND[kind].tab !== view) {
@@ -379,6 +402,8 @@ function startUI() {
   }
   function setKind(k) {
     kind = k; store('kind:' + KIND[k].tab, k);
+    // Show this kind's sample at once; the real preview replaces it when ready. The last kind's email never lingers.
+    if ($('readyCard').hidden && !drafting) hidePreview();
     titleTouched = false; fillTitle();
     renderKinds(); applyMode();
   }
@@ -392,6 +417,7 @@ function startUI() {
     $('backToPick').textContent = kind === 'live' ? 'Create the Zoom meeting from here instead' : 'Pick from Zoom recordings instead';
     $('titleWrap').hidden = !(kind === 'recorded' || (kind === 'live' && src === 'paste'));
     $('pasteLabel').textContent = kind === 'live' ? 'Zoom invitation' : 'Recording link';
+    if (Object.hasOwn(pasted, kind)) $('invite').value = pasted[kind];
     $('invite').placeholder = kind === 'live'
       ? 'In Zoom: Meetings › your class › Copy invitation, then paste it here'
       : 'Paste the recording share link (and its passcode, if it has one)';
@@ -597,6 +623,7 @@ function startUI() {
 
   // ---- time: one row of choices. The batch's usual times (or, before it has any, the usual times of
   // recent Zoom classes) and "Other time", which opens the clock. A new Zoom link is made only for the draft. ----
+  // The teacher's own choice; '' means none yet, so the first usual time is used once the times load.
   let slotPick = '';
   const slotKey = s => s.time + '|' + s.minutes;
   function rangeText(t, min) {
@@ -612,19 +639,20 @@ function startUI() {
     let used = ((b && b.slots) || []).filter(s => s.type === type);
     if (!saved.length && !used.length && type === 'live') used = zoomTimes();
     const slots = saved.concat(used.filter(s => !saved.some(t => slotKey(t) === slotKey(s)))).slice(0, 4);
-    if (slotPick !== 'other' && !slots.some(s => slotKey(s) === slotPick)) slotPick = slots[0] ? slotKey(slots[0]) : 'other';
+    if (slotPick && slotPick !== 'other' && !slots.some(s => slotKey(s) === slotPick)) slotPick = '';
+    const pick = slotPick || (slots[0] ? slotKey(slots[0]) : 'other');
     const chip = (text, key, onPick) => {
       const l = document.createElement('label'); l.className = 'chip';
       l.innerHTML = '<input type="radio" name="slot"><span></span>';
-      const r = l.querySelector('input'); r.value = key; r.checked = key === slotPick;
+      const r = l.querySelector('input'); r.value = key; r.checked = key === pick;
       r.onchange = () => { slotPick = key; onPick(); syncWhen(); };
       l.querySelector('span').textContent = text;
       box.append(l);
     };
     slots.forEach(s => chip((s.title ? s.title + ' · ' : '') + rangeText(s.time, s.minutes), slotKey(s), () => useSlot(s)));
     chip('Other time', 'other', () => { $('custom').hidden = false; });
-    $('custom').hidden = slotPick !== 'other';
-    const sel = slots.find(s => slotKey(s) === slotPick);
+    $('custom').hidden = pick !== 'other';
+    const sel = slots.find(s => slotKey(s) === pick);
     if (sel) useSlot(sel);
   }
   // Before a batch has history: the usual start times of recent Zoom recordings, rounded to 15 minutes.
@@ -751,7 +779,10 @@ function startUI() {
   // sandbox allows same-origin; it still has no allow-scripts, so the email runs no code.
   function fitFrame(frame) {
     const doc = frame.contentDocument;
-    if (doc?.documentElement) frame.style.height = doc.documentElement.scrollHeight + 'px';
+    if (!doc?.documentElement) return;
+    // Shrink first: a document is never shorter than its frame, so measuring at the old height only ever grows.
+    frame.style.height = '0px';
+    frame.style.height = doc.documentElement.scrollHeight + 'px';
   }
   addEventListener('resize', () => fitFrame($('frame')));
   // Before the class is filled in, the preview shows a sample of the email so its look is always visible.
@@ -782,7 +813,7 @@ function startUI() {
       if (new Date(f.start) < new Date()) return invalid('That time has already passed. Pick a later time');
       if (kind === 'test' && f.where === 'link' && !/https?:\/\//.test(f.testLink)) return invalid('Paste the test link to see the email');
     } else if (kind === 'recorded' && f.source === 'zoom') {
-      if (!f.rec) return invalid(recs && recs.length ? 'Tap a recording to see the email' : '');
+      if (!f.rec) return invalid(''); // the chooser itself says "Choose a recording"
     } else if (f.source === 'paste') {
       const text = f.invite.trim();
       if (!text) return invalid('');
@@ -815,7 +846,11 @@ function startUI() {
       $('sendBtn').disabled = p.count === 0;
       $('sendBar').hidden = false;
       if (!drafting) $('progress').hidden = true; // a new form: the last attempt's steps no longer apply
-    }, null, e => { if (my === seq) $('state').textContent = e.message || String(e); });
+    }, null, e => {
+      if (my !== seq) return;
+      hidePreview(); // never leave an earlier email on screen next to this error
+      $('state').textContent = e.message || String(e);
+    });
   }
   // ---- live steps: what is happening now, in plain words, read from the server ----
   function draftSteps(f, files) {
@@ -847,6 +882,7 @@ function startUI() {
     $('state').textContent = 'Nothing will be sent. You send it yourself from Gmail.';
     const steps = draftSteps(f, files), list = $('progress');
     let at = 'waiting', live = true;
+    $('sendBar').prepend(list); // while working, the steps ride in the sticky bar above the button
     showSteps(list, steps, at); list.hidden = false;
     const poll = setInterval(() => {
       if (drafts.id) rpc('draftStatus', [drafts.id]).then(st => { if (live && st !== at) showSteps(list, steps, at = st); }, () => {});
@@ -860,6 +896,7 @@ function startUI() {
     } catch (e) {
       live = false; clearInterval(poll);
       showSteps(list, steps, at, true);
+      $('state').before(list); // after a failure they sit with the message, not over the form
       openDraft(); // No confirmed draft: close the waiting tab without navigating it.
       // Warn about a half-made draft only when Gmail did make one (an attachment step failed).
       const partial = drafts.draftsUrl ? ' The draft is in Gmail but may be missing its files. Check it before sending.' : '';
@@ -873,11 +910,12 @@ function startUI() {
       drafting = false; controls.forEach(el => { el.inert = false; });
       btn.disabled = false; btn.classList.remove('busy');
     }
-    $('msg').hidden = true; $('state').textContent = '';
+    unsay(); $('state').textContent = '';
     list.hidden = true;
     showSteps($('readyDone'), steps, 'done');
     showReady(ready, openDraft(ready.draftUrl));
     ['invite', 'title', 'zTitle', 'tip', 'testLink', 'resTitle', 'resNote', 'linkIn', 'breakNote', 'msgTitle', 'msgText'].forEach(id => { $(id).value = ''; });
+    pasted.live = pasted.recorded = '';
     titleTouched = false;
     res = []; links = []; $('fileNote').textContent = ''; $('linkNote').textContent = ''; renderFiles();
     off = ''; backDay = ''; remPick = ''; lastReason = '';
@@ -905,7 +943,7 @@ function startUI() {
       const l = document.createElement('label'); l.className = 'chip';
       const r = document.createElement('input'); r.type = 'radio'; r.name = 'batch'; r.value = b.name;
       r.checked = b.name === picked;
-      r.onchange = () => { picked = b.name; store('lastBatch', b.name); fillTitle(); if (kind === 'reminder') renderRem(); schedule(0); };
+      r.onchange = () => { picked = b.name; slotPick = ''; store('lastBatch', b.name); fillTitle(); if (kind === 'reminder') renderRem(); schedule(0); };
       const n = document.createElement('span'); n.textContent = b.name;
       const c = document.createElement('span'); c.className = 'count'; c.textContent = b.count;
       l.append(r, n, c); box.append(l);
@@ -973,7 +1011,9 @@ function startUI() {
         row.innerHTML = kindDot(c.type) + '<div class="main"><b></b><span class="meta"></span></div><div class="len"><b></b><span></span></div>';
         row.querySelector('.main b').textContent = c.title;
         const back = /^back (\d{4}-\d{2}-\d{2})$/.exec(c.note || '');
-        row.querySelector('.main .meta').textContent = c.when.replace(/, 12:00 AM$/, '') + ' · ' + (KIND[c.type] || KIND.live).label + (back ? ' · back ' + whenShort(back[1] + 'T00:00').replace(/, 12:00 AM$/, '') : '');
+        // Name the kind only when the title does not already say it ("Live class" twice reads as a glitch).
+        const label = (KIND[c.type] || KIND.live).label;
+        row.querySelector('.main .meta').textContent = c.when.replace(/, 12:00 AM$/, '') + (c.title === label ? '' : ' · ' + label) + (back ?' · back ' + whenShort(back[1] + 'T00:00').replace(/, 12:00 AM$/, '') : '');
         if (!['live', 'recorded', 'test'].includes(c.type)) { list.append(row); return; }
         const len = c.actual || c.planned;
         row.querySelector('.len b').textContent = !c.ended ? 'Upcoming' : len ? hours(len) : '';
@@ -986,10 +1026,10 @@ function startUI() {
 
   function renderEdit(name) {
     editingName = name;
-    $('bName').value = name; $('bEmails').value = ''; $('check').innerHTML = '';
+    $('bName').value = name; $('bEmails').value = ''; $('check').innerHTML = ''; editLoaded = '';
     $('delBtn').hidden = !name; $('copyBtn').hidden = !name; $('delAsk').hidden = true;
     showSheet('edit', name ? 'Edit ' + name : 'New batch');
-    if (name) call('batchDetail', [name], d => { $('bEmails').value = d.emails.join('\n'); runCheck(); });
+    if (name) call('batchDetail', [name], d => { $('bEmails').value = editLoaded = d.emails.join('\n'); runCheck(); });
   }
   function runCheck() {
     clearTimeout(checkTimer);
@@ -1071,7 +1111,8 @@ function startUI() {
   }
   // Touching the form after a draft was made starts the next class email.
   ['input', 'change'].forEach(ev => $('send').addEventListener(ev, e => { if (!$('readyCard').hidden && !$('readyCard').contains(e.target)) hideReady(); }, true));
-  $('invite').addEventListener('input', () => schedule(500));
+  // A Zoom invitation and a recording link are different things: each kind keeps its own pasted text.
+  $('invite').addEventListener('input', () => { pasted[kind] = $('invite').value; schedule(500); });
   ['zTitle', 'title', 'tip', 'resTitle', 'resNote', 'breakNote', 'msgTitle', 'msgText', 'testLink'].forEach(id => $(id).addEventListener('input', () => schedule(600)));
   document.querySelectorAll('input[name=where]').forEach(r => r.addEventListener('change', () => { $('testLink').hidden = testWhere() !== 'link'; schedule(0); }));
   day = ymd(new Date()); renderDays(); buildClock(); syncWhen();

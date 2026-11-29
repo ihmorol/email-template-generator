@@ -15,7 +15,10 @@ export function validateUploadUrl(value, expectedDraftId) {
   if (!['https://gmail.googleapis.com', 'https://www.googleapis.com'].includes(url.origin) || url.username || url.password ||
       !match || (expectedDraftId !== undefined && match[1] !== expectedDraftId)) throw invalid();
   const params = url.searchParams;
-  if ([...params.keys()].some(k => k !== 'upload_id' && k !== 'uploadType') || params.getAll('upload_id').length !== 1 || !params.get('upload_id') ||
+  // Gmail's session parameters: upload_id always, session_crd too since late 2026. Anything else is refused.
+  const once = k => params.getAll(k).length === 1 && params.get(k) !== '';
+  if ([...params.keys()].some(k => !['upload_id', 'uploadType', 'session_crd'].includes(k)) || !once('upload_id') ||
+      (params.has('session_crd') && !once('session_crd')) ||
       (params.has('uploadType') && (params.getAll('uploadType').length !== 1 || params.get('uploadType') !== 'resumable'))) throw invalid();
   return url.href;
 }
