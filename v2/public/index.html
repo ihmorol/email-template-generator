@@ -126,12 +126,11 @@ textarea.short{min-height:88px}
 .day.other{color:var(--brand-press);border-style:dashed}
 .day.other .mo{color:var(--brand-press);font-weight:600;font-size:13px}
 .chip.other{color:var(--brand-press);border-style:dashed}
-.clock{display:inline-flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--line2);border-radius:12px;background:#fff;transition:border-color .15s var(--ease),box-shadow .15s var(--ease)}
+.clock{display:inline-flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line2);border-radius:12px;background:#fff;transition:border-color .15s var(--ease),box-shadow .15s var(--ease)}
 .clock:focus-within{border-color:var(--brand);box-shadow:0 0 0 3px rgba(37,99,235,.18)}
-.clock select{-webkit-appearance:none;appearance:none;min-height:48px;padding:8px 12px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:inherit;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;text-align:center;text-align-last:center;cursor:pointer;transition:background-color .15s var(--ease)}
-.clock select:hover{background:var(--page)}
-.clock select:focus{outline:none;background:var(--brand-soft)}
-.clock #ap{margin-left:4px;font-size:17px;color:var(--brand-press)}
+.clock select{-webkit-appearance:none;appearance:none;min-height:48px;padding:8px 26px 8px 12px;border:0;border-radius:9px;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%235B6478' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 9px center;color:var(--ink);font:inherit;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;text-align:center;text-align-last:center;cursor:pointer;transition:background-color .15s var(--ease)}
+.clock select:hover{background-color:var(--page)}
+.clock select:focus{outline:none;background-color:var(--brand-soft)}
 .clock .colon{font-size:22px;font-weight:600;color:var(--muted)}
 .native{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px}
 .state:empty{display:none}
@@ -168,7 +167,17 @@ details[open] summary::after{transform:rotate(225deg)}
 .picker .rec{background:#fff}
 .sheet.picker{height:85dvh}
 @media (min-width:960px){.sheet.picker{height:min(720px,90dvh)}.picker .picker-search{padding:16px 24px 0}}
-.custom{display:grid;justify-items:start;gap:12px;margin-top:12px;padding:12px;border-radius:12px;background:var(--page)}
+.custom{display:grid;gap:12px;margin-top:12px;padding:12px;border-radius:14px;background:var(--page)}
+.clockrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+/* joined choice: AM | PM and the class length; selected looks like a selected time button */
+.seg2{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--line2);border-radius:12px;background:#fff}
+.seg2 label{position:relative;display:grid;place-items:center;min-width:52px;min-height:48px;padding:0 14px;border-radius:9px;color:var(--ink2);font-weight:600;font-size:15px;font-variant-numeric:tabular-nums;cursor:pointer;transition:background-color .15s var(--ease),color .15s var(--ease)}
+.seg2 input{position:absolute;opacity:0;pointer-events:none}
+.seg2 label:has(input:checked){background:var(--brand-soft);color:var(--brand-press);box-shadow:inset 0 0 0 1px var(--brand)}
+.seg2 label:focus-within{outline:2px solid var(--brand);outline-offset:1px}
+@media (hover:hover){.seg2 label:not(:has(input:checked)):hover{background:var(--page);color:var(--ink)}}
+.ends{color:var(--muted);font-size:15px}
+.ends b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 #quick{flex-wrap:nowrap;overflow:hidden}
 #quick .chip{flex:none;padding-inline:14px;font-variant-numeric:tabular-nums}
 .opt{font-weight:400;color:var(--muted)}
@@ -343,10 +352,18 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
           <div><label class="field" id="timeLabel">Time</label>
             <div class="chips" id="quick" role="radiogroup" aria-labelledby="timeLabel"></div>
             <div class="custom" id="custom">
-              <div class="clock" role="group" aria-label="Start time">
-                <select id="hh" aria-label="Hour"></select><span class="colon" aria-hidden="true">:</span><select id="mm" aria-label="Minutes"></select><select id="ap" aria-label="AM or PM"><option>AM</option><option>PM</option></select>
+              <div class="clockrow">
+                <div class="clock" role="group" aria-label="Start time">
+                  <select id="hh" aria-label="Hour"></select><span class="colon" aria-hidden="true">:</span><select id="mm" aria-label="Minutes"></select>
+                </div>
+                <div class="seg2" role="radiogroup" aria-label="AM or PM">
+                  <label><input type="radio" name="ap" value="AM"><span>AM</span></label><label><input type="radio" name="ap" value="PM"><span>PM</span></label>
+                </div>
               </div>
-              <div class="chips" id="lenChips" role="radiogroup" aria-label="Length"></div>
+              <div class="clockrow">
+                <div class="seg2" id="lenChips" role="radiogroup" aria-label="Length"></div>
+                <span class="ends" id="endsAt" aria-live="polite"></span>
+              </div>
             </div></div>
           <div id="whereRow"><label class="field" id="whereLabel">Where students take it</label>
             <div class="chips" role="radiogroup" aria-labelledby="whereLabel">

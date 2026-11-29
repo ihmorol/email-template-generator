@@ -116,11 +116,21 @@ test('an untitled class or test is named by its kind, not by a batch counter', a
 test('classes and tests show the day with a start-to-end time, and an untitled one does not repeat its kind', async () => {
   const opts = { real: true, createMeeting: async () => meeting };
   const live = await buildMail({ ...auto, title: '', minutes: '90' }, opts);
-  assert.match(live.text, /^Live class\nSun, 1 Dec · 8:00 – 9:30 PM \(Bangladesh time\)/);
+  assert.match(live.text, /^Live class\nSun, 1 Dec · 8:00 – 9:30 PM \(Bangladesh time\)/); // plain text is unchanged
   assert.doesNotMatch(live.html, /Live class &middot;/);
+  // The HTML shows the start as a calendar tile plus a large start time, once.
+  const block = live.html.slice(live.html.indexOf('data-when'));
+  assert.match(block, /data-when[\s\S]*>Dec<[\s\S]*>1<[\s\S]*>Sun<[\s\S]*>8:00 PM<[\s\S]*Sunday &middot; until 9:30 PM[\s\S]*Bangladesh time/);
+  assert.equal(live.html.split('8:00 PM').length - 1, 1, 'the start time appears once in the HTML');
   const late = await buildMail({ ...testRoom, start: '2999-12-01T23:00', minutes: '120' }, opts);
   assert.match(late.text, /Sun, 1 Dec · 11:00 PM – 1:00 AM \(Bangladesh time\)/);
-  assert.match(late.html, /Mock test &middot; Sun, 1 Dec/);
+  assert.match(late.html, />11:00 PM<[\s\S]*until 1:00 AM next day/);
+  assert.doesNotMatch(late.html, /Mock test &middot; Sun/); // the line under the title names the kind only
+});
+
+test('a reminder and the samples show the same when-block as the class', async () => {
+  for (const kind of ['live', 'reminder', 'test']) assert.match(sampleEmail(kind), /data-when[\s\S]*>8:00 PM</, kind);
+  for (const kind of ['recorded', 'resources', 'noclass', 'message']) assert.doesNotMatch(sampleEmail(kind), /data-when/, kind);
 });
 
 test('a reminder reuses only an ongoing or upcoming live class or test in the selected batch', async () => {
@@ -204,4 +214,13 @@ test('rejects malformed, unsafe or oversized fields before calling createMeeting
   assert.deepEqual(calls, []);
   await assert.rejects(buildMail(auto, { real: true }));
   await assert.rejects(buildMail(auto, { real: true, createMeeting: async () => ({ ...meeting, join_url: 'javascript:bad' }) }));
+});
+
+test('a reminder note says when relative to today; the when-block carries the clock time', async () => {
+  const at = new Date(Date.now() + 6 * 3600e3 + 26 * 3600e3).toISOString().slice(0, 10) + 'T20:00'; // tomorrow or the day after, Dhaka
+  const classes = [{ Batch: batch, ID: 'c1', Type: 'live', Start: at, 'Planned min': '90', Title: 'Speaking', Link: 'https://zoom.us/j/1', 'Meeting ID': '84512349876', Passcode: 'x' }];
+  const m = await buildMail({ batch, type: 'reminder', classId: 'c1' }, { classes });
+  assert.match(m.subject, /^Reminder: Speaking starts .*8:00 PM/); // the inbox line keeps the time
+  assert.equal(m.html.split('8:00 PM').length - 1, 1, 'the clock time appears once in the email body');
+  assert.match(m.html, /data-when/);
 });
