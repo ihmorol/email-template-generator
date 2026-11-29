@@ -1,0 +1,125 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createStore } from '../backend/store.mjs';
+import { createWorkflow } from '../backend/workflow.mjs';
+import { createApp } from '../server.mjs';
+
+const session = {email: 'teacher@example.com', accessToken: 'server-only-token'};
+const live = {batch: 'IELTS', type: 'live', title: 'Speaking', source: 'zoom', start: '2030-06-01T20:00', minutes: '60'};
+const resources = {batch: 'IELTS', type: 'resources', title: 'Reading', files: [{name: 'practice.pdf', size: 12, mime: 'application/pdf'}]};
+function fixture(t) {
+  const store = createStore(':memory:');
+  t.after(() => store.close());
+  store.saveBatch('', 'IELTS', 'student@example.com');
+  const calls = {meetings: 0, drafts: 0, sessions: 0, currentMessage: 'a1'};
+  const zoom = {status: async () => ({connected: true}), past: async () => null, frame: async id => id === 'file-1' ? Buffer.from('jpeg') : null, meeting: async () => {
+    calls.meetings++; return {id: '12345678901', password: 'secret', join_url: 'https://example.zoom.us/j/12345678901'};
+  }};
+  const gmail = {
+    draft: async (token, payload) => {
+      calls.drafts++; assert.equal(token, session.accessToken); assert.equal(payload.owner, session.email);
+      assert.deepEqual(payload.recipients, ['student@example.com']); assert.match(payload.html, /cid:banner/);
+      assert.equal(payload.bannerBytes[0], 255); return {id: 'draft1', messageId: calls.currentMessage};
+    },
+    beginAttachmentUpload: async () => { calls.sessions++; return {uploadUrl: 'https://gmail.googleapis.com/upload/session-secret'}; },
+    getMessageId: async () => calls.currentMessage,
+  };
+  const deps = {store, zoom, gmail, origin: 'https://class.example.com'};
+  return {...deps, workflow: createWorkflow(deps), calls};
+}
+
+test('live preview has no side effects; repeated confirmation creates one meeting, draft and history record', async t => {
+  const {workflow, store, calls} = fixture(t), id = randomUUID();
+  assert.equal((await workflow.preview(live)).copy, null);
+  assert.equal(calls.meetings, 0); assert.equal(calls.drafts, 0);
+  const result = await workflow.prepareDraft(id, live, session);
+  assert.equal(result.draftUrl, 'https://mail.google.com/mail/?authuser=teacher%40example.com#drafts?compose=a1');
+  assert.equal(result.zoom, true); assert.doesNotMatch(JSON.stringify(result), /server-only-token/);
+  assert.deepEqual(await workflow.prepareDraft(id, live, session), result);
+  assert.equal(calls.drafts, 1); assert.equal(calls.meetings, 1);
+  assert.equal(store.classes('IELTS').length, 1);
+  assert.equal(store.pageBatches()[0].upcoming[0].id, id);
+  await assert.rejects(workflow.prepareDraft(id, {...live, title: 'Changed'}, session), /form changed/i);
+});
+
+test('retry after a definite Gmail refusal reuses the known meeting', async t => {
+  const {workflow, gmail, calls} = fixture(t), id = randomUUID(), ok = gmail.draft;
+  gmail.draft = async () => { throw Object.assign(new Error('Gmail refused the draft'), {notCreated: true}); };
+  await assert.rejects(workflow.prepareDraft(id, live, session), /Gmail refused/);
+  gmail.draft = ok;
+  await workflow.prepareDraft(id, live, session);
+  assert.equal(calls.meetings, 1); assert.equal(calls.drafts, 1);
+});
+
+test('a lost provider reply is never replayed, including after the workflow restarts', async t => {
+  for (const service of ['zoom', 'gmail']) {
+    const deps = fixture(t), id = randomUUID(); let attempts = 0;
+    deps[service][service === 'zoom' ? 'meeting' : 'draft'] = async () => { attempts++; throw new Error('timeout'); };
+    // Both failures are flagged so the page offers a fresh draft instead of a retry that cannot work.
+    const unsure = e => e.uncertain === true && /didn.t confirm/i.test(e.message) && e.draftsUrl === 'https://mail.google.com/mail/?authuser=teacher%40example.com#drafts';
+    await assert.rejects(deps.workflow.prepareDraft(id, live, session), unsure);
+    await assert.rejects(createWorkflow(deps).prepareDraft(id, live, session), unsure);
+    assert.equal(attempts, 1); assert.deepEqual(deps.store.classes('IELTS'), []);
+  }
+});
+
+test('attachment updates require Google confirmation, reuse the draft, and never persist upload access', async t => {
+  const {workflow, store, calls} = fixture(t), id = randomUUID();
+  const result = await workflow.prepareDraft(id, resources, session);
+  assert.equal(result.attachment.bannerUrl, '/v2/assets/resources.jpg');
+  assert.doesNotMatch(JSON.stringify(store.getOperation(id)), /session-secret|server-only-token/);
+  await assert.rejects(workflow.finishDraft(id, 'forged', session), /not confirmed/);
+  assert.equal(store.classes('IELTS').length, 0);
+  await workflow.prepareDraft(id, resources, session);
+  calls.currentMessage = 'a2';
+  const final = await workflow.finishDraft(id, 'a2', session);
+  assert.match(final.draftUrl, /compose=a2$/);
+  assert.deepEqual(await workflow.finishDraft(id, 'a2', session), final);
+  assert.equal((await workflow.prepareDraft(id, resources, session)).attachment, undefined);
+  assert.equal(calls.drafts, 1); assert.equal(calls.sessions, 2); assert.equal(store.classes('IELTS').length, 1);
+});
+
+test('reject file bytes or paths and oversized selections before creating a draft', async t => {
+  const {workflow, calls} = fixture(t);
+  for (const bad of [{path: 'local/private'}, {base64: 'test'}, {size: 19 * 1024 * 1024}]) {
+    await assert.rejects(workflow.prepareDraft(randomUUID(), {...resources, files: [{...resources.files[0], ...bad}]}, session), /files|attachments/i);
+  }
+  assert.equal(calls.drafts, 0);
+});
+
+test('HTTP boundary isolates V2, protects RPCs and serves only public banners to guests', async t => {
+  const deps = fixture(t);
+  const auth = {session: req => req.headers.cookie === 'fixture=owner' ? session : null,
+    login: (_req, res) => { res.writeHead(303, {Location: 'https://accounts.google.com/'}); res.end(); }};
+  const app = await createApp({...deps, auth});
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const base = 'http://127.0.0.1:' + app.address().port;
+  const get = path => fetch(base + path, {redirect: 'manual'});
+  const post = (path, args, headers = {}) => fetch(base + path, {method: 'POST', redirect: 'manual', headers: {'Content-Type': 'application/json', origin: deps.origin, cookie: 'fixture=owner', ...headers}, body: JSON.stringify(args)});
+  assert.equal((await get('/')).status, 404);
+  assert.equal((await get('/v2')).headers.get('location'), '/v2/');
+  const login = await get('/v2/'); assert.match(await login.text(), /method="post" action="\/v2\/auth\/login"/);
+  assert.equal((await post('/v2/auth/login', [])).status, 303);
+  const banner = await get('/v2/assets/live.jpg'); assert.equal(banner.status, 200); assert.equal(banner.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await post('/v2/api/pageData', [], {cookie: ''})).status, 401);
+  assert.equal((await post('/v2/api/saveBatch', ['', 'Other', 'a@example.com'], {origin: 'https://other.example'})).status, 403);
+  assert.equal((await post('/v2/api/pageData', ['surprise'])).status, 400);
+  assert.equal((await post('/v2/api/pageData', [], {'Content-Type':'text/plain'})).status, 415);
+  assert.equal((await post('/v2/api/send', [])).status, 404);
+  assert.equal((await post('/v2/api/uploadResource', [])).status, 404);
+  const batches = await post('/v2/api/pageData', []);
+  assert.equal(batches.status, 200); assert.equal((await batches.json()).batches[0].name, 'IELTS');
+  const draft = await post('/v2/api/prepareDraft', [randomUUID(), live]);
+  assert.equal(draft.status, 200); assert.equal((await draft.json()).count, 1);
+  const saved = await (await post('/v2/api/saveTemplate', ['live', 'Writing', '20:00', '90'])).json();
+  assert.deepEqual(saved.map(({id, ...t}) => t), [{kind: 'live', title: 'Writing', time: '20:00', minutes: 90}]);
+  assert.equal((await post('/v2/api/saveTemplate', ['live', 'Writing', '20:00', '9e1'])).status, 400);
+  assert.deepEqual((await (await post('/v2/api/pageData', [])).json()).templates, saved);
+  assert.deepEqual(await (await post('/v2/api/deleteTemplate', [String(saved[0].id)])).json(), []);
+  const thumb = await fetch(base + '/v2/thumb/file-1.jpg', {headers: {cookie: 'fixture=owner'}});
+  assert.equal(thumb.headers.get('content-type'), 'image/jpeg'); assert.equal(await thumb.text(), 'jpeg');
+  assert.equal((await fetch(base + '/v2/thumb/file-2.jpg', {headers: {cookie: 'fixture=owner'}})).status, 404);
+  assert.equal((await get('/v2/thumb/file-1.jpg')).status, 401);
+});

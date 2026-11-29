@@ -1,0 +1,207 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { access } from 'node:fs/promises';
+import { buildMail, checkEmails, parseInvite, sampleEmail } from '../backend/mail.cjs';
+
+const batch = 'Writing Saturday';
+const start = '2999-12-01T20:00';
+const auto = { batch, type: 'live', source: 'zoom', title: 'Class 2', start, minutes: '90' };
+const testRoom = { ...auto, type: 'test', where: 'zoom' };
+const notice = { batch, type: 'message', title: 'News', message: 'Hello' };
+const resources = { batch, type: 'resources', title: 'Practice pack' };
+const file = { name: 'Task <2>.pdf', size: 2621440, mime: 'application/pdf' };
+const meeting = { id: 84512349876, password: 'ab<&', join_url: 'https://zoom.us/j/84512349876?pwd=x&y=1' };
+const row = { ID: 'row-42', Batch: batch, Type: 'test', Title: 'Mock 3', Start: start,
+  'Planned min': 90, 'Meeting ID': '84512349876', Link: meeting.join_url, Passcode: meeting.password };
+const reminder = { batch, type: 'reminder', classId: 'row-42' };
+const inv = 'Topic: Writing <2>\r\nTime: Friday 8 PM\r\nJoin Zoom Meeting\n' + meeting.join_url + '\nMeeting ID: 845 1234 9876\nPassword: ab<&';
+
+test('batch email paste handles glued addresses, display names, duplicates and bad addresses', () => {
+  assert.deepEqual(checkEmails('Ana <ana @ gmail.com>\nmailto:ANA@gmail.com; x@yahoo.comy@du.ac.bd, broken@z'), {
+    emails: ['ana@gmail.com', 'x@yahoo.com', 'y@du.ac.bd'], skipped: ['broken@z']
+  });
+  assert.throws(() => checkEmails('x'.repeat(1_000_000)));
+});
+
+test('invitation parsing preserves display text and query parameters without inventing missing fields', () => {
+  assert.deepEqual(parseInvite(inv), { link: meeting.join_url, meetingId: '845 1234 9876', passcode: 'ab<&', topic: 'Writing <2>', time: 'Friday 8 PM' });
+  assert.equal(parseInvite('javascript:alert(1)').link, '');
+});
+
+for (const type of ['live', 'recorded', 'test', 'reminder', 'resources', 'noclass', 'message']) {
+  test(`${type} sample uses its existing local JPEG`, async () => {
+    const banner = type === 'message' ? 'notice' : type;
+    const html = sampleEmail(type);
+    assert.ok(html.includes(`src="/v2/assets/${banner}.jpg"`));
+    await access(new URL(`../../apps-script/assets/${banner}.jpg`, import.meta.url));
+    assert.doesNotMatch(html, /data:image|cid:banner|>Download<|Files open in Google Drive/i);
+  });
+}
+
+for (const form of [auto, testRoom]) {
+  test(`${form.type} preview is side-effect-free; real mode awaits one meeting and logs its actual details`, async () => {
+    const calls = [];
+    const createMeeting = async (...args) => { calls.push(args); return meeting; };
+    const options = { createMeeting, bannerBase: 'https://mail.example.org/v2/assets/' };
+    const preview = await buildMail(form, options);
+    assert.equal(calls.length, 0);
+    assert.equal(preview.history.Link, '');
+    assert.ok(preview.html.includes(`src="/v2/assets/${form.type}.jpg"`));
+    assert.ok(preview.copyHtml.includes(`src="https://mail.example.org/v2/assets/${form.type}.jpg"`));
+    const actual = await buildMail(form, { ...options, real: true });
+    assert.deepEqual(calls, [[form.title, start, 90]]);
+    assert.equal(actual.kind, form.type);
+    assert.equal(actual.banner, form.type);
+    assert.match(actual.html, /src="cid:banner"/);
+    assert.match(actual.html, /pwd=x&amp;y=1/);
+    assert.match(actual.text, /Passcode: ab<&/);
+    assert.equal(actual.subject, `${form.type === 'test' ? 'Mock test' : 'Live class'}: Class 2 | Sun, 1 Dec 2999, 8:00 PM (Bangladesh time)`);
+    assert.deepEqual(actual.history, { Batch: batch, Type: form.type, Title: form.title,
+      Start: start, 'Planned min': 90, 'Meeting ID': '84512349876', Link: meeting.join_url, Passcode: meeting.password });
+    assert.deepEqual(JSON.parse(JSON.stringify(actual.history)), actual.history);
+  });
+}
+
+test('pasted live invites, pasted recordings, selected recordings and external tests need no meeting service', async () => {
+  const opts = { real: true, createMeeting: assert.fail };
+  for (const type of ['live', 'recorded']) {
+    const mail = await buildMail({ batch, type, source: 'paste', invite: inv }, opts);
+    assert.equal(mail.history.Title, 'Writing <2>');
+    assert.equal(mail.history.Link, meeting.join_url);
+    assert.match(mail.html, /Writing &lt;2&gt;/);
+    assert.match(mail.text, /Passcode: ab<&/);
+  }
+  const rec = { title: 'Listening', link: 'https://zoom.us/rec/share/example', start: '2026-01-01T20:00', minutes: 88, passcode: 'listen' };
+  const recording = await buildMail({ batch, type: 'recorded', source: 'zoom', rec }, opts);
+  assert.equal(recording.history['Actual min'], 88);
+  assert.equal(recording.subject, 'Class recording: Listening');
+  assert.match(recording.text, /Watch the recording: https:\/\/zoom.us\/rec\/share\/example/);
+  const external = await buildMail({ ...testRoom, where: 'link', testLink: 'http://example.org/mock' }, opts);
+  assert.equal(external.history.Link, 'http://example.org/mock');
+  assert.match(external.text, /Open the test: http:\/\/example.org\/mock/);
+  assert.match(external.html, /Before the test/);
+});
+
+test('class and resource links sit behind buttons, never as visible text to copy', async () => {
+  const hidden = html => html.replace(/href="[^"]*"/g, '');
+  const live = await buildMail(auto, { real: true, createMeeting: async () => meeting });
+  const resource = await buildMail({ ...resources, links: ['http://example.org/notes?a=1&b=2'] });
+  for (const html of [live.html, live.copyHtml]) assert.doesNotMatch(hidden(html), /zoom\.us\/j/);
+  for (const html of [resource.html, resource.copyHtml]) assert.doesNotMatch(hidden(html), /example\.org\/notes/);
+  assert.match(live.html, /href="https:\/\/zoom.us\/j\/84512349876/);
+});
+
+test('the whole email card is one link for classes; resources keep their own Open links', async () => {
+  const live = await buildMail(auto, { real: true, createMeeting: async () => meeting });
+  const card = live.html.split('<a href="https://wa.me')[0];
+  assert.equal((card.match(/<a /g) || []).length, 1);
+  assert.match(card, /<a href="https:\/\/zoom.us\/j\/84512349876\?pwd=x&amp;y=1" style="display:block/);
+  assert.match(card, /Join the class/);
+  const resource = await buildMail({ ...resources, links: ['https://example.org/a'] });
+  assert.equal((resource.html.split('<a href="https://wa.me')[0].match(/<a /g) || []).length, 1);
+});
+
+test('an untitled class or test is named by its kind, not by a batch counter', async () => {
+  for (const [type, name] of [['live', 'Live class'], ['test', 'Mock test']]) {
+    const calls = [];
+    const mail = await buildMail({ ...auto, type, title: '' }, { real: true, createMeeting: async (...a) => { calls.push(a); return meeting; } });
+    assert.equal(mail.history.Title, name);
+    assert.equal(mail.subject, `${name} | Sun, 1 Dec 2999, 8:00 PM (Bangladesh time)`);
+    assert.equal(calls[0][0], name);
+  }
+  const rec = { title: 'Listening Part 3', link: 'https://zoom.us/rec/share/example' };
+  assert.equal((await buildMail({ batch, type: 'recorded', source: 'zoom', title: '', rec })).history.Title, 'Listening Part 3');
+});
+
+test('classes and tests show the day with a start-to-end time, and an untitled one does not repeat its kind', async () => {
+  const opts = { real: true, createMeeting: async () => meeting };
+  const live = await buildMail({ ...auto, title: '', minutes: '90' }, opts);
+  assert.match(live.text, /^Live class\nSun, 1 Dec · 8:00 – 9:30 PM \(Bangladesh time\)/);
+  assert.doesNotMatch(live.html, /Live class &middot;/);
+  const late = await buildMail({ ...testRoom, start: '2999-12-01T23:00', minutes: '120' }, opts);
+  assert.match(late.text, /Sun, 1 Dec · 11:00 PM – 1:00 AM \(Bangladesh time\)/);
+  assert.match(late.html, /Mock test &middot; Sun, 1 Dec/);
+});
+
+test('a reminder reuses only an ongoing or upcoming live class or test in the selected batch', async () => {
+  const mail = await buildMail(reminder, { real: true, classes: [row], createMeeting: assert.fail });
+  assert.match(mail.subject, /^Reminder: Mock 3 starts /);
+  assert.match(mail.text, /Open the test:/);
+  assert.match(mail.text, /Meeting ID: 845 1234 9876/);
+  assert.equal(mail.history.Note, 'row-42');
+  for (const change of [{ Batch: 'Other' }, { Type: 'recorded' }, { Start: '2020-01-01T08:00' }, { ID: 'other' }, { Link: 'data:text/html,x' }]) {
+    await assert.rejects(buildMail(reminder, { classes: [{ ...row, ...change }] }));
+  }
+});
+
+test('attachments show escaped names and size, never file buttons; only explicit links get Open', async () => {
+  const onlyFile = await buildMail({ ...resources, files: [file] });
+  for (const html of [onlyFile.html, onlyFile.copyHtml]) {
+    assert.match(html, /Task &lt;2&gt;\.pdf/);
+    assert.match(html, /2\.5 MB/);
+    assert.match(html, /attach/i);
+    assert.doesNotMatch(html, />Open<|>Download<|drive\.google|href="(?:undefined|#|)"/i);
+  }
+  assert.match(onlyFile.text, /Task <2>\.pdf/);
+  assert.doesNotMatch(onlyFile.text, /undefined|drive\.google/);
+  assert.equal(onlyFile.history.Link, '');
+  const both = await buildMail({ ...resources, files: [file], links: ['http://example.org/notes?a=1&b=2'] });
+  assert.match(both.html, /href="http:\/\/example.org\/notes\?a=1&amp;b=2"/);
+  assert.equal((both.html.match(/>Open</g) || []).length, 1);
+  assert.match(both.text, /http:\/\/example.org\/notes\?a=1&b=2/);
+});
+
+test('notice escapes markup, preserves lines, and links only safe web URLs', async () => {
+  const mail = await buildMail({ ...notice, title: 'A & B', message: '<img src=x>\nhttps://example.org/?a=1&b=2 javascript:alert(1) https://user:pw@example.org/' });
+  assert.equal(mail.subject, 'A & B');
+  assert.equal(mail.banner, 'notice');
+  assert.match(mail.html, /A &amp; B/);
+  assert.match(mail.html, /&lt;img src=x&gt;<br>/);
+  assert.match(mail.html, /href="https:\/\/example.org\/\?a=1&amp;b=2"/);
+  assert.doesNotMatch(mail.html, /href="(?:javascript|https:\/\/user:pw)|<img src=x>/);
+  assert.match(mail.text, /<img src=x>\nhttps:/);
+});
+
+test('no-class notices describe the inclusive break and log its return date', async () => {
+  const mail = await buildMail({ batch, type: 'noclass', from: '2026-12-01', back: '2026-12-04', reason: 'Holiday', note: 'Rest well' });
+  assert.equal(mail.subject, 'No class from Tue, 1 Dec to Thu, 3 Dec');
+  assert.match(mail.text, /Classes start again on Fri, 4 Dec/);
+  assert.equal(mail.history.Note, 'back 2026-12-04');
+});
+
+test('an HTTP development origin still gets a local preview and an HTTPS copy banner', async () => {
+  const mail = await buildMail(notice, { bannerBase: 'http://localhost:3000/v2/assets' });
+  assert.match(mail.html, /src="\/v2\/assets\/notice\.jpg"/);
+  assert.match(mail.copyHtml, /src="https:\/\/localhost:3000\/v2\/assets\/notice\.jpg"/);
+});
+
+test('attachment metadata obeys the V2 file count and total byte budget', async () => {
+  for (const files of [Array(16).fill({ ...file, size: 0 }), Array(8).fill(file), [{ ...file, size: '10' }]]) {
+    await assert.rejects(buildMail({ ...resources, files }));
+  }
+});
+
+test('rejects malformed, unsafe or oversized fields before calling createMeeting', async () => {
+  const calls = [];
+  const opts = { real: true, createMeeting: async (...args) => { calls.push(args); return meeting; } };
+  for (const form of [
+    { ...auto, title: 'Hello\r\nBcc: nobody@example.org' }, { ...auto, start: '2999-02-29T09:00' },
+    { ...auto, minutes: -1 }, { ...auto, tip: 'x'.repeat(100_000) }, { ...notice, batch: '' },
+    { ...notice, type: '__proto__' }, { ...notice, message: {} }, { ...notice, message: 'x'.repeat(100_000) },
+    { batch, type: 'noclass', from: '2026-04-31', back: '2026-05-01' },
+    { batch, type: 'noclass', from: '2026-11-03', back: '2026-11-02' },
+    { ...testRoom, where: 'link', testLink: 'javascript:alert(1)' },
+    { ...auto, source: 'paste', invite: 'Join here: data:text/html,hello' },
+    { batch, type: 'recorded', source: 'zoom', rec: { title: 'Bad', link: 'https:///bad' } },
+    { ...resources, links: ['//evil.example'] }, { ...resources, links: ['https://user@example.org/x'] },
+    { ...resources, links: Array(1000).fill('https://example.org') }, { ...resources, files: [] },
+    { ...resources, files: [{ ...file, size: -1 }] }, { ...resources, files: [{ ...file, size: 100_000_000 }] },
+    { ...resources, files: [{ ...file, data: 'base64' }] }, { ...resources, files: [{ ...file, open: 'javascript:alert(1)' }] }
+  ]) await assert.rejects(buildMail(form, opts));
+  for (const bannerBase of ['//external.example/', 'javascript:alert(1)', 'https://example.org//evil.example/']) {
+    await assert.rejects(buildMail(auto, { ...opts, bannerBase }));
+  }
+  assert.deepEqual(calls, []);
+  await assert.rejects(buildMail(auto, { real: true }));
+  await assert.rejects(buildMail(auto, { real: true, createMeeting: async () => ({ ...meeting, join_url: 'javascript:bad' }) }));
+});

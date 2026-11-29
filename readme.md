@@ -1,6 +1,10 @@
 # Rimons IELTS class mail
 
-A private web page, made for the phone, that sends class emails and notices to a whole batch from your own Gmail and keeps a record of everything sent. Free.
+The existing copy-and-paste email generator stays at **`/`**. **[`/v2` setup and live checks](v2/README.md)** are separate: V2 uses a private SQLite database, Gmail drafts with real attachments, and server-side Zoom automation. It does not use Google Sheets, upload class files to the site, or send emails automatically.
+
+## Earlier Apps Script version
+
+The sections below document the separate Apps Script implementation, **not V2**. The static `demo/` simulates its integrations and should not be used for real student data.
 
 ## What it does
 
@@ -43,7 +47,7 @@ Resources: each file uploads to Google Drive as soon as you pick it (up to 20 MB
 
 Everything is stored in one Google Sheet the page makes in your Drive, called **Rimons IELTS class mail data**. You never need to open it, but it is there as a backup and you can look at it any time.
 
-The code is in [`apps-script/`](apps-script). The old copy-paste pages (`index.html`, `live-*.html`, `record-*.html`) are no longer needed. Their images were hosted on `media-hosting.imagekit.io`, which no longer exists, so they show broken images now.
+This version’s code is in [`apps-script/`](apps-script). The root copy-and-paste pages (`index.html`, `live-*.html`, `record-*.html`) remain the existing production generator; neither this implementation nor V2 replaces them.
 
 ## One-time setup (about 15 minutes, easier on a computer)
 
