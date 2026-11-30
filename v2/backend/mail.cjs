@@ -177,7 +177,7 @@ function recorded(form) {
   const minutes = r.minutes == null || r.minutes === '' ? '' : integer(r.minutes, 'recording minutes', 0, 7 * 24 * 60);
   return {
     d: { title, time: minutes ? longText_(minutes) : '', link,
-      preview: 'The recording of ' + title + ' is ready' + (minutes ? ' (' + longText_(minutes) + ')' : '') + '. Watch it from this email.', passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
+      preview: (/recording/i.test(title) ? title : 'The recording of ' + title) + ' is ready' + (minutes ? ' (' + longText_(minutes) + ')' : '') + '. Watch it from this email.', passcode: field(r.passcode, 'passcode', 256), button: 'Watch the recording' },
     log: { Start: start, 'Planned min': minutes, 'Actual min': minutes, Link: link },
   };
 }
@@ -282,7 +282,7 @@ async function buildMail(form, { real = false, classes = [], createMeeting = nul
   d.kind = kind;
   d.tip = tip;
   return {
-    subject: [KINDS[kind].subject, ...(d.subjectParts || [clip_(d.title)])].filter(Boolean).join(' · '),
+    subject: subject_(kind, d),
     // The page's preview uses this site's copy; real drafts and "Copy the email" use the public address.
     html: real ? EMAIL_DOC_(themed_(emailHtml_(d, urls.copy), theme)) : PHONE_STYLE_ + themed_(emailHtml_(d, ASSETS + banner + '.jpg'), theme), text: plainText_(d), copyHtml: themed_(emailHtml_(d, urls.copy), theme),
     kind, banner, history: { Batch: batch, Type: kind, Title: d.title, ...log },
@@ -336,6 +336,19 @@ function today_() {
 
 // "2026-11-27T20:00" -> "Fri, 27 Nov 2026, 8:00 PM (Bangladesh time)"; short: "Fri, 27 Nov, 8:00 PM"
 // Subject helpers. A long title is cut at a word, so the inbox line stays readable.
+// "Live class · Writing Task 2 · Sun 1 Dec, 8:00 PM". An automatic title such as
+// "Rimons IELTS Live Class · Batch 82 · 8 PM, 1 Dec" already names the kind and the date, so those are left out.
+const DATE_IN_TITLE_ = /\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/;
+function subject_(kind, d) {
+  const name = KINDS[kind].subject, title = String(d.title || '');
+  const parts = d.subjectParts || [clip_(title)];
+  // Only when the title itself leads the subject (an untitled class or a no-class notice has none there).
+  const led = !!parts[0] && title.startsWith(parts[0].replace(/…$/, ''));
+  const dated = led && DATE_IN_TITLE_.test(title);
+  return [led && title.toLowerCase().includes(name.toLowerCase()) ? '' : name,
+    ...parts.filter((p, i) => !(dated && i > 0))].filter(Boolean).join(' · ');
+}
+
 function clip_(t, n = 60) {
   if (!t || t.length <= n) return t;
   const cut = t.slice(0, n + 1), at = cut.lastIndexOf(' '); // +1: a word ending exactly at n still fits
@@ -370,13 +383,13 @@ const TEST_CHECKLIST = [
 const fmtId_ = id => String(id || '').replace(/\D/g, '').replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1 $2 $3');
 
 // "2026-11-27" -> "Fri, 27 Nov"
-// "2026-11-27T20:00", 90 -> "Fri, 27 Nov · 8:00 – 9:30 PM (Bangladesh time)"
+// "2026-11-27T20:00", 90 -> "Fri, 27 Nov · 8:00 – about 9:30 PM (Bangladesh time)"
 function rangeText_(start, minutes) {
   const [h, mi] = start.slice(11).split(':').map(Number), from = h * 60 + mi, to = from + minutes;
   const pm = t => Math.floor(t / 60) % 24 >= 12;
   const clock = (t, half) => ((Math.floor(t / 60) % 12) || 12) + ':' + String(t % 60).padStart(2, '0') + (half ? (pm(t) ? ' PM' : ' AM') : '');
   const sameHalf = to < 1440 && pm(from) === pm(to);
-  return dayText_(start.slice(0, 10)) + ' · ' + clock(from, !sameHalf) + ' – ' + clock(to, true) + ' (Bangladesh time)';
+  return dayText_(start.slice(0, 10)) + ' · ' + clock(from, !sameHalf) + ' – about ' + clock(to, true) + ' (Bangladesh time)';
 }
 
 function dayText_(ymd) {
@@ -473,7 +486,7 @@ function whenBlock_(w, font) {
   // The right column fills the row: length and end time for a class, length for a recording. A no-class
   // notice has none, so "Back on Wednesday" gets the full width instead of wrapping.
   const side = w.back || !w.minutes ? null
-    : [long(Number(w.minutes)), w.recorded ? 'Length' : 'until ' + at(to) + (to >= 1440 ? ' next day' : '')];
+    : w.recorded ? [long(Number(w.minutes)), 'Length'] : [long(Number(w.minutes)) + '+', 'until about ' + at(to) + (to >= 1440 ? ' next day' : '')];
   const lines = w.back ? [off ? 'After ' + off + (off === 1 ? ' day' : ' days') + ' without class' : 'Classes start again this day']
     : [(w.recorded ? 'Recorded ' : '') + weekday + ' &middot; Bangladesh time'];
   return '<table role="presentation" data-when width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-family:' + font + '"><tr>' +
@@ -562,6 +575,7 @@ function emailHtml_(d, img) {
 (d.tip ? '<div style="margin-top:24px;padding-top:20px;border-top:1px solid #E6E9F0;font-size:15px;line-height:1.5;color:#3B4660"><span style="color:#B5660A;font-weight:600">Tip</span>&nbsp; ' + esc_(d.tip) + '</div>' : '') +
 '</div>' + (whole ? '</a>' : '') + '</td></tr>' +
 '<tr><td align="center" style="padding:16px 4px 0;font-size:13px;color:#5B6478">' +
+'<a href="https://www.rimonsielts.com/" style="color:#3B4660;text-decoration:none;font-weight:600">Website</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;' +
 '<a href="https://wa.me/+8801873405061" style="color:#3B4660;text-decoration:none;font-weight:600">WhatsApp</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;' +
 '<a href="https://www.facebook.com/RimonsIELTS" style="color:#3B4660;text-decoration:none;font-weight:600">Facebook</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;' +
 '<a href="https://www.youtube.com/@RimonsIELTS" style="color:#3B4660;text-decoration:none;font-weight:600">YouTube</a>' +
