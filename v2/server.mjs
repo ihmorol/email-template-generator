@@ -122,7 +122,7 @@ export async function createHandler({origin, auth, gmail, zoom, store, assetBase
       if (args.length !== fn.length - Number(needsSession)) return json(res, 400, {error: 'Invalid arguments.'});
       if (!['prepareDraft', 'preview'].includes(name) && args.some(a => typeof a !== 'string')) return json(res, 400, {error: 'Invalid arguments.'});
       // Only Gmail calls need Google's access token; it is refreshed here when close to expiry.
-      if (needsSession) args.push({email: session.email, accessToken: await auth.accessToken()});
+      if (needsSession) args.push({email: session.email, accessToken: await auth.accessToken(session.email)});
       return json(res, 200, await fn(...args));
     } catch (e) {
       if (res.headersSent || res.destroyed) return res.end();

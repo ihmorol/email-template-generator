@@ -59,6 +59,11 @@ function journalJson(data) {
 
 // `location` is a libSQL/Turso URL (with its token) in production, or a private file path outside
 // the web root (or ':memory:') when running locally and in tests.
+// Browser sessions by SHA-256 of the cookie value, so a copied database holds no usable cookie.
+const SESSIONS = `CREATE TABLE IF NOT EXISTS sessions (
+        hash TEXT PRIMARY KEY, email TEXT NOT NULL, created INTEGER NOT NULL, last_seen INTEGER NOT NULL
+      ) STRICT;`;
+
 export async function createStore(location, authToken) {
   const remote = /^(?:libsql|https?|wss?):\/\//.test(location);
   const url = remote || location === ':memory:' ? location : pathToFileURL(location).href;
@@ -108,20 +113,26 @@ export async function createStore(location, authToken) {
         id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL,
         data TEXT NOT NULL CHECK (json_valid(data))
       ) STRICT;
-      -- One Owner, so one Google grant. Only ciphertext is stored; the key is a server secret.
-      CREATE TABLE IF NOT EXISTS google_grant (
-        id INTEGER PRIMARY KEY CHECK (id = 1), email TEXT NOT NULL, sealed TEXT NOT NULL
+      -- One Google grant per allowed account. Only ciphertext is stored; the key is a server secret.
+      CREATE TABLE IF NOT EXISTS google_grants (
+        email TEXT PRIMARY KEY, sealed TEXT NOT NULL
       ) STRICT;
-      -- Browser sessions by SHA-256 of the cookie value, so a copied database holds no usable cookie.
-      CREATE TABLE IF NOT EXISTS sessions (
-        hash TEXT PRIMARY KEY, created INTEGER NOT NULL, last_seen INTEGER NOT NULL
-      ) STRICT;
+      ${SESSIONS}
       -- Google sign-in attempts between the redirect and the callback, by SHA-256 of the state value.
       CREATE TABLE IF NOT EXISTS sign_ins (
         hash TEXT PRIMARY KEY, data TEXT NOT NULL CHECK (json_valid(data)), expires INTEGER NOT NULL,
         used INTEGER NOT NULL DEFAULT 0
       ) STRICT;
     `);
+    // Before 2.3 there was one grant and sessions did not name their account. Keep the grant;
+    // old sessions end (sign in once more).
+    if (await one(db, "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'google_grant'")) {
+      await db.batch(['INSERT OR IGNORE INTO google_grants (email, sealed) SELECT email, sealed FROM google_grant',
+        'DROP TABLE IF EXISTS google_grant'], 'write');
+    }
+    if (!await one(db, "SELECT 1 AS found FROM pragma_table_info('sessions') WHERE name = 'email'")) {
+      await db.batch(['DROP TABLE IF EXISTS sessions', SESSIONS], 'write');
+    }
   } catch (error) {
     db.close();
     throw error;
@@ -253,13 +264,17 @@ export async function createStore(location, authToken) {
     batchName: async id => (await one(db, 'SELECT name FROM batches WHERE id = ? AND name_key IS NOT NULL', Number(id) || 0))?.name ?? null,
     recipients: async name => JSON.parse((await batch(name))?.emails ?? '[]'),
     close: () => db.close(),
-    grant: () => one(db, 'SELECT email, sealed FROM google_grant WHERE id = 1'),
-    saveGrant: async (email, sealed) => { await run(db, `INSERT INTO google_grant (id, email, sealed) VALUES (1, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET email = excluded.email, sealed = excluded.sealed`, email, sealed); },
-    // Ending the grant ends every session in the same step.
-    clearGrant: () => transaction(async tx => { await run(tx, 'DELETE FROM google_grant'); await run(tx, 'DELETE FROM sessions'); }),
-    addSession: async (hash, now) => { await run(db, 'INSERT INTO sessions (hash, created, last_seen) VALUES (?, ?, ?)', hash, now, now); },
-    session: hash => one(db, 'SELECT created, last_seen FROM sessions WHERE hash = ?', String(hash)),
+    grants: () => all(db, 'SELECT email, sealed FROM google_grants ORDER BY email'),
+    grant: email => one(db, 'SELECT email, sealed FROM google_grants WHERE email = ?', String(email ?? '')),
+    saveGrant: async (email, sealed) => { await run(db, `INSERT INTO google_grants (email, sealed) VALUES (?, ?)
+      ON CONFLICT(email) DO UPDATE SET sealed = excluded.sealed`, email, sealed); },
+    // Ending an account's grant ends that account's sessions in the same step.
+    clearGrant: email => transaction(async tx => {
+      await run(tx, 'DELETE FROM google_grants WHERE email = ?', String(email ?? ''));
+      await run(tx, 'DELETE FROM sessions WHERE email = ?', String(email ?? ''));
+    }),
+    addSession: async (hash, email, now) => { await run(db, 'INSERT INTO sessions (hash, email, created, last_seen) VALUES (?, ?, ?, ?)', hash, email, now, now); },
+    session: hash => one(db, 'SELECT email, created, last_seen FROM sessions WHERE hash = ?', String(hash)),
     touchSession: async (hash, now) => { await run(db, 'UPDATE sessions SET last_seen = ? WHERE hash = ?', now, hash); },
     dropSession: async hash => { await run(db, 'DELETE FROM sessions WHERE hash = ?', String(hash)); },
     healthy: async () => (await one(db, 'SELECT 1 AS ok'))?.ok === 1,

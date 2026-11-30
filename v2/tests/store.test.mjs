@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { createStore } from '../backend/store.mjs';
 
@@ -128,6 +129,41 @@ test('sign-in attempts are claimed once by their state, expire, and can be cance
   for (let i = 0; i < 520; i++) await store.saveSignIn('n' + i, { state: 'x' }, Date.now() + 60000 + i);
   assert.equal(await store.signInPending('n0'), false, 'the oldest attempts give way');
   assert.equal(await store.signInPending('n519'), true);
+});
+
+test('each account keeps its own grant and sessions; ending one leaves the others', async t => {
+  const { store } = await fixture(t);
+  await store.saveGrant('a@example.com', 'sealed-a');
+  await store.saveGrant('b@example.com', 'sealed-b');
+  await store.saveGrant('a@example.com', 'sealed-a2');
+  await store.addSession('ha', 'a@example.com', 1);
+  await store.addSession('hb', 'b@example.com', 1);
+  assert.deepEqual(await store.grants(), [{ email: 'a@example.com', sealed: 'sealed-a2' }, { email: 'b@example.com', sealed: 'sealed-b' }]);
+  assert.deepEqual(await store.session('ha'), { email: 'a@example.com', created: 1, last_seen: 1 });
+  await store.clearGrant('a@example.com');
+  assert.equal(await store.grant('a@example.com'), null);
+  assert.equal(await store.session('ha'), null);
+  assert.deepEqual(await store.grant('b@example.com'), { email: 'b@example.com', sealed: 'sealed-b' });
+  assert.ok(await store.session('hb'));
+});
+
+test('a 2.2 database keeps its Google grant; old sessions end', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'class-mail-store-'));
+  const filename = join(dir, 'old.sqlite');
+  const { createClient } = await import('@libsql/client/sqlite3');
+  const old = createClient({ url: pathToFileURL(filename).href });
+  await old.executeMultiple(`CREATE TABLE google_grant (id INTEGER PRIMARY KEY CHECK (id = 1), email TEXT NOT NULL, sealed TEXT NOT NULL) STRICT;
+    INSERT INTO google_grant VALUES (1, 'owner@example.com', 'sealed-old');
+    CREATE TABLE sessions (hash TEXT PRIMARY KEY, created INTEGER NOT NULL, last_seen INTEGER NOT NULL) STRICT;
+    INSERT INTO sessions VALUES ('h', 1, 1);`);
+  old.close();
+  let store = await createStore(filename);
+  t.after(async () => { store.close(); globalThis.gc?.(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }).catch(() => {}); });
+  assert.deepEqual(await store.grants(), [{ email: 'owner@example.com', sealed: 'sealed-old' }]);
+  assert.equal(await store.session('h'), null);
+  store.close();
+  store = await createStore(filename); // opening again is a no-op
+  assert.deepEqual(await store.grants(), [{ email: 'owner@example.com', sealed: 'sealed-old' }]);
 });
 
 test('operation snapshots survive reopening, upsert atomically, and never accept attachment or credential payloads', async t => {
