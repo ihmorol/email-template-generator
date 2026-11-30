@@ -812,7 +812,13 @@ function startUI() {
   function setFrame(frame, html) {
     const policy = "default-src 'none'; style-src 'unsafe-inline'; img-src " + location.origin + "/v2/assets/; base-uri 'none'; form-action 'none'";
     // Links in the preview open in a new tab, so the preview itself never changes.
-    frame.onload = () => fitFrame(frame);
+    // Fit on load, and again whenever the email itself grows or shrinks afterwards (a late image or reflow),
+    // so the box never ends up shorter than the email. The body's height does not depend on the frame's, so no loop.
+    frame.onload = () => {
+      fitFrame(frame);
+      const body = frame.contentDocument?.body;
+      if (body) new ResizeObserver(() => fitFrame(frame)).observe(body);
+    };
     html = html.replace(/src="https?:\/\/[^"]*\/(?:v2|apps-script)\/assets\/(\w+)\.jpg"/g, 'src="/v2/assets/$1.jpg"');
     frame.srcdoc = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '"><base target="_blank"><body style="margin:0">' + html + '</body>';
   }
