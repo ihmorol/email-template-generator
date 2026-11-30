@@ -31,32 +31,6 @@ function appUrl(origin) {
   throw new Error('Invalid authentication configuration.');
 }
 
-// Timers erase idle entries; reads also check the deadline if the event loop was delayed.
-function expiringStore(limit) {
-  const entries = new Map();
-  function drop(id) {
-    const entry = entries.get(id);
-    if (entry) clearTimeout(entry.timer);
-    entries.delete(id);
-  }
-  return {
-    add(value, expiresAt) {
-      if (entries.size >= limit) drop(entries.keys().next().value);
-      const id = randomId();
-      const timer = setTimeout(() => entries.delete(id), expiresAt - Date.now()).unref();
-      entries.set(id, { value, expiresAt, timer });
-      return id;
-    },
-    get(id) {
-      const entry = entries.get(id);
-      if (entry && entry.expiresAt > Date.now()) return entry.value;
-      drop(id);
-      return null;
-    },
-    drop,
-  };
-}
-
 function readCookie(req, name) {
   const cookies = (req.headers.cookie ?? '').split(';').map(s => s.trim())
     .filter(s => s.startsWith(name + '='));
@@ -92,7 +66,9 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKe
   const secure = app.protocol === 'https:';
   const prefix = secure ? '__Host-v2-' : 'v2-';
   const flowName = prefix + 'oauth';
-  const flows = expiringStore(512);
+  // Sign-in attempts live in the database (by hash of the browser cookie), so the Google callback
+  // may reach any server instance, or a restarted one.
+  const flowKey = binding => binding ? hash(binding) : '';
   const sessionName = prefix + 'session';
   const redirectUri = app.origin + CALLBACK;
   let cached = null, refreshing = null; // access token: memory only
@@ -110,12 +86,13 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKe
     return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
   }
   // A grant this key cannot open (TOKEN_KEY changed) or for another address is useless: drop it now.
-  const stored = store.grant();
-  if (stored) {
+  const ready = (async () => {
+    const stored = await store.grant();
+    if (!stored) return;
     let usable = stored.email === ownerEmail;
     try { if (usable) unseal(stored.sealed); } catch { usable = false; }
-    if (!usable) { console.error('Sign-in: the stored Google grant cannot be used; signing everyone out.'); store.clearGrant(); }
-  }
+    if (!usable) { console.error('Sign-in: the stored Google grant cannot be used; signing everyone out.'); await store.clearGrant(); }
+  })().catch(err => console.error('Sign-in: could not check the stored grant:', err.message));
 
   function cookie(name, value, seconds) {
     return `${name}=${value}; Max-Age=${seconds}; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
@@ -134,12 +111,13 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKe
     return true;
   }
 
-  function login(req, res) {
+  async function login(req, res) {
     if (!sameOriginPost(req, res)) return;
-    flows.drop(readCookie(req, flowName));
+    await store.dropSignIn(flowKey(readCookie(req, flowName)));
     const state = randomId();
     const verifier = randomId();
-    const binding = flows.add({ state, verifier }, Date.now() + FLOW_SECONDS * 1000);
+    const binding = randomId();
+    await store.saveSignIn(hash(binding), { state, verifier }, Date.now() + FLOW_SECONDS * 1000);
     const google = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     google.search = new URLSearchParams({
       response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
@@ -165,7 +143,8 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKe
   const unanswered = () => new Error('Google did not answer. Check the connection and try again.');
 
   async function refresh() {
-    const grant = store.grant();
+    await ready;
+    const grant = await store.grant();
     if (!grant) throw ended();
     const issuedBy = Date.now();
     let token;
@@ -173,12 +152,12 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKe
       token = await googleJson(TOKEN_URL, { method: 'POST', refreshing: true, body: new URLSearchParams({ grant_type: 'refresh_token',
         refresh_token: unseal(grant.sealed), client_id: clientId, client_secret: clientSecret }) });
     } catch (err) {
-      if (err.status === 401) { store.clearGrant(); cached = null; throw err; }
+      if (err.status === 401) { await store.clearGrant(); cached = null; throw err; }
       console.error('Google refresh failed:', err.message); // ponytail: temporary until Phase 0 logging
       throw unanswered();
     }
     if (!validAccess(token) || (token.scope !== undefined && !token.scope.split(' ').includes(GMAIL_COMPOSE))) throw unanswered();
-    if (validRefresh(token.refresh_token)) store.saveGrant(ownerEmail, seal(token.refresh_token)); // Google may rotate it
+    if (validRefresh(token.refresh_token)) await store.saveGrant(ownerEmail, seal(token.refresh_token)); // Google may rotate it
     cached = { token: token.access_token, expiresAt: issuedBy + Math.min(3600, token.expires_in) * 1000 };
     return cached.token;
   }
@@ -224,54 +203,56 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKe
     const [path] = req.url.split('?');
     if (req.headers.host !== app.host || path !== CALLBACK) { console.error('Sign-in failed: host', req.headers.host, 'is not', app.host); return reply(res, 403); }
     const query = new URL(req.url, app.origin).searchParams;
-    const binding = readCookie(req, flowName);
-    const flow = flows.get(binding);
-    if (!flow || flow.used || query.getAll('state').length !== 1 || flow.state !== query.get('state')) {
-      console.error('Sign-in failed:', !binding ? 'no sign-in cookie came back' : !flow ? 'sign-in flow unknown or expired' : 'state mismatch or reused');
+    const binding = readCookie(req, flowName), key = flowKey(binding);
+    // Claimed in one database step, before either network call: a second callback finds it used.
+    const flow = binding && query.getAll('state').length === 1 ? await store.claimSignIn(key, query.get('state')) : null;
+    if (!flow) {
+      console.error('Sign-in failed:', !binding ? 'no sign-in cookie came back' : 'sign-in flow unknown, expired, reused or state mismatch');
       return reply(res, 403);
     }
-    flow.used = true; // Claim synchronously, before either network call.
+    await ready;
     const clearFlow = cookie(flowName, '', 0);
     try {
       const codes = query.getAll('code');
       if (query.has('error') || codes.length !== 1 || !codes[0]) throw new Error('Google returned ' + (query.get('error') || 'no code'));
       const { refreshToken, access } = await verifyGrant(codes[0], flow.verifier);
       // A new login, logout or expiry may have cancelled this flow in flight.
-      if (!flows.get(binding)) return reply(res, 403);
-      store.saveGrant(ownerEmail, seal(refreshToken));
+      if (!await store.signInPending(key)) return reply(res, 403);
+      await store.saveGrant(ownerEmail, seal(refreshToken));
       cached = access;
       const old = readCookie(req, sessionName);
-      if (old) store.dropSession(hash(old));
+      if (old) await store.dropSession(hash(old));
       const id = randomId();
-      store.addSession(hash(id), Date.now());
+      await store.addSession(hash(id), Date.now());
       reply(res, 303, { location: app.origin + '/v2/', cookies: [clearFlow, cookie(sessionName, id, SESSION_SECONDS)] });
     } catch (err) {
       console.error('Sign-in failed:', err.message); // ponytail: temporary until Phase 0 logging
-      reply(res, 403, { cookies: flows.get(binding) ? [clearFlow] : undefined });
+      reply(res, 403, { cookies: await store.signInPending(key).catch(() => false) ? [clearFlow] : undefined });
     } finally {
-      flows.drop(binding);
+      await store.dropSignIn(key).catch(() => {});
     }
   }
 
   // Server-side lookup only. Pass res to renew the cookie, at most once a day.
-  function session(req, res) {
+  async function session(req, res) {
     if (req.headers.host !== app.host) return null;
+    await ready;
     const id = readCookie(req, sessionName), now = Date.now();
-    const row = id && store.session(hash(id));
-    if (!row || !store.grant()) return null;
-    if (now - row.last_seen > IDLE_DAYS * DAY) { store.dropSession(hash(id)); return null; }
+    const row = id && await store.session(hash(id));
+    if (!row || !await store.grant()) return null;
+    if (now - row.last_seen > IDLE_DAYS * DAY) { await store.dropSession(hash(id)); return null; }
     if (now - row.last_seen > DAY) {
-      store.touchSession(hash(id), now);
+      await store.touchSession(hash(id), now);
       if (res && !res.headersSent) res.setHeader('Set-Cookie', cookie(sessionName, id, SESSION_SECONDS));
     }
     return { email: ownerEmail };
   }
 
-  function logout(req, res) {
+  async function logout(req, res) {
     if (!sameOriginPost(req, res)) return;
     const id = readCookie(req, sessionName);
-    if (id) store.dropSession(hash(id));
-    flows.drop(readCookie(req, flowName));
+    if (id) await store.dropSession(hash(id));
+    await store.dropSignIn(flowKey(readCookie(req, flowName)));
     reply(res, 204, { cookies: [cookie(sessionName, '', 0), cookie(flowName, '', 0)] });
   }
 

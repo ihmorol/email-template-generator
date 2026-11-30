@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import mail from './mail.cjs';
 
 const batchKey = name => String(name ?? '').trim().toLowerCase();
@@ -57,26 +57,33 @@ function journalJson(data) {
   });
 }
 
-// The server supplies a filename on private persistent storage outside the web root.
-export function createStore(filename) {
-  const db = new DatabaseSync(filename, { enableForeignKeyConstraints: true, timeout: 5000 });
-  // WAL keeps reads working during a write and survives a crash mid-write.
-  db.exec('PRAGMA journal_mode = WAL');
-  const sql = statement => db.prepare(statement);
-  function transaction(action, write = true) {
-    db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
+// `location` is a libSQL/Turso URL (with its token) in production, or a private file path outside
+// the web root (or ':memory:') when running locally and in tests.
+export async function createStore(location, authToken) {
+  const remote = /^(?:libsql|https?|wss?):\/\//.test(location);
+  const url = remote || location === ':memory:' ? location : pathToFileURL(location).href;
+  // A local file waits up to five seconds for a busy writer.
+  // Turso over plain HTTPS (no native code, suits serverless); the native SQLite driver only for a local file.
+  const { createClient } = await import(remote ? '@libsql/client/web' : '@libsql/client/sqlite3');
+  const db = createClient(remote ? { url, authToken } : { url, timeout: 5000 });
+  const one = async (c, sql, ...args) => { const row = (await c.execute({ sql, args })).rows[0]; return row ? { ...row } : null; };
+  const all = async (c, sql, ...args) => (await c.execute({ sql, args })).rows.map(row => ({ ...row }));
+  const run = (c, sql, ...args) => c.execute({ sql, args });
+  async function transaction(action, mode = 'write') {
+    const tx = await db.transaction(mode);
     try {
-      const result = action();
-      db.exec('COMMIT');
+      const result = await action(tx);
+      await tx.commit();
       return result;
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
+    } finally {
+      tx.close(); // Rolls back unless committed.
     }
   }
 
   try {
-    transaction(() => db.exec(`
+    // WAL keeps reads working during a write and survives a crash mid-write. Turso manages its own journal.
+    if (!remote && location !== ':memory:') await db.execute('PRAGMA journal_mode = WAL');
+    await db.executeMultiple(`
       CREATE TABLE IF NOT EXISTS batches (
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
@@ -105,75 +112,78 @@ export function createStore(filename) {
       CREATE TABLE IF NOT EXISTS google_grant (
         id INTEGER PRIMARY KEY CHECK (id = 1), email TEXT NOT NULL, sealed TEXT NOT NULL
       ) STRICT;
-      -- Browser sessions by SHA-256 of the cookie value, so a copied file holds no usable cookie.
+      -- Browser sessions by SHA-256 of the cookie value, so a copied database holds no usable cookie.
       CREATE TABLE IF NOT EXISTS sessions (
         hash TEXT PRIMARY KEY, created INTEGER NOT NULL, last_seen INTEGER NOT NULL
       ) STRICT;
-    `));
+      -- Google sign-in attempts between the redirect and the callback, by SHA-256 of the state value.
+      CREATE TABLE IF NOT EXISTS sign_ins (
+        hash TEXT PRIMARY KEY, data TEXT NOT NULL CHECK (json_valid(data)), expires INTEGER NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+    `);
   } catch (error) {
     db.close();
     throw error;
   }
 
-  function batch(name) {
-    return sql('SELECT id, name, emails FROM batches WHERE name_key = ?').get(batchKey(name));
-  }
-  function requireBatch(name) {
-    const row = batch(name);
+  const batch = (name, c = db) => one(c, 'SELECT id, name, emails FROM batches WHERE name_key = ?', batchKey(name));
+  async function requireBatch(name, c) {
+    const row = await batch(name, c);
     if (!row) throw new Error('That batch no longer exists.');
     return row;
   }
-  function saveBatch(oldName, name, text) {
+  async function saveBatch(oldName, name, text) {
     name = String(name ?? '').trim();
     if (!name) throw new Error('Give the batch a name.');
     const { emails } = mail.checkEmails(text);
     if (!emails.length) throw new Error('No email addresses found. Nothing was saved.');
-    return transaction(() => {
-      const old = oldName ? requireBatch(oldName) : null;
-      const same = batch(name);
+    return transaction(async tx => {
+      const old = oldName ? await requireBatch(oldName, tx) : null;
+      const same = await batch(name, tx);
       if (same && same.id !== old?.id) throw new Error('There is already a batch called ' + same.name + '. Pick another name.');
       const roster = JSON.stringify(emails);
       if (old) {
-        sql('UPDATE batches SET name = ?, name_key = ?, emails = ? WHERE id = ?').run(name, batchKey(name), roster, old.id);
+        await run(tx, 'UPDATE batches SET name = ?, name_key = ?, emails = ? WHERE id = ?', name, batchKey(name), roster, old.id);
       } else {
-        sql('INSERT INTO batches (name, name_key, emails, created) VALUES (?, ?, ?, ?)').run(name, batchKey(name), roster, dhakaNow().slice(0, 10));
+        await run(tx, 'INSERT INTO batches (name, name_key, emails, created) VALUES (?, ?, ?, ?)', name, batchKey(name), roster, dhakaNow().slice(0, 10));
       }
       return { name, count: emails.length };
     });
   }
   // Retire the identity and remove the roster; history can still reference this id.
-  function deleteBatch(name) {
-    sql("UPDATE batches SET name_key = NULL, emails = '[]' WHERE name_key = ?").run(batchKey(name));
+  async function deleteBatch(name) {
+    await run(db, "UPDATE batches SET name_key = NULL, emails = '[]' WHERE name_key = ?", batchKey(name));
   }
-  function recordClass(name, history) {
+  async function recordClass(name, history) {
     if (typeof history?.ID !== 'string' || !history.ID.trim()) throw new Error('A class operation ID is required.');
-    transaction(() => {
-      const roster = batch(name);
+    await transaction(async tx => {
+      const roster = await batch(name, tx);
       if (!roster) {
         // A retried operation may still carry the name used before a rename or deletion.
-        if (sql('SELECT 1 FROM classes WHERE ID = ?').get(history.ID)) return;
+        if (await one(tx, 'SELECT 1 AS found FROM classes WHERE ID = ?', history.ID)) return;
         throw new Error('That batch no longer exists.');
       }
       const fields = ['Type', 'Title', 'Start', 'Planned min', 'Actual min', 'Attended', 'Meeting ID', 'Link', 'Sent at', 'Students', 'Passcode', 'Note'];
       const row = { ...history, 'Sent at': history['Sent at'] ?? dhakaNow(), Students: history.Students ?? JSON.parse(roster.emails).length };
-      sql(`INSERT INTO classes (ID, batch_id, Type, Title, Start, "Planned min", "Actual min", Attended,
+      await run(tx, `INSERT INTO classes (ID, batch_id, Type, Title, Start, "Planned min", "Actual min", Attended,
         "Meeting ID", Link, "Sent at", Students, Passcode, Note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(ID) DO NOTHING`).run(history.ID, roster.id, ...fields.map(key => String(row[key] ?? '')));
+        ON CONFLICT(ID) DO NOTHING`, history.ID, roster.id, ...fields.map(key => String(row[key] ?? '')));
     });
   }
-  function classes(name) {
-    return sql(`SELECT c.*, b.name AS Batch FROM classes c JOIN batches b ON b.id = c.batch_id
-      WHERE b.name_key = ? ORDER BY c.rowid`).all(batchKey(name)).map(({ batch_id, ...history }) => history);
+  async function classes(name, c = db) {
+    return (await all(c, `SELECT c.*, b.name AS Batch FROM classes c JOIN batches b ON b.id = c.batch_id
+      WHERE b.name_key = ? ORDER BY c.rowid`, batchKey(name))).map(({ batch_id, ...history }) => history);
   }
-  function setActual(id, minutes, attended) {
-    sql('UPDATE classes SET "Actual min" = ?, Attended = ? WHERE ID = ?').run(String(minutes ?? ''), String(attended ?? ''), id);
+  async function setActual(id, minutes, attended) {
+    await run(db, 'UPDATE classes SET "Actual min" = ?, Attended = ? WHERE ID = ?', String(minutes ?? ''), String(attended ?? ''), String(id));
   }
   function pageBatches() {
-    return transaction(() => {
+    return transaction(async tx => {
       const now = Date.now();
-      const batches = sql('SELECT id, name, json_array_length(emails) AS count, created FROM batches WHERE name_key IS NOT NULL').all();
-      const history = sql(`SELECT batch_id, c.ID, Type, Title, Start, "Planned min", "Actual min", Link, "Sent at"
-        FROM classes c JOIN batches b ON c.batch_id = b.id WHERE b.name_key IS NOT NULL`).all();
+      const batches = await all(tx, 'SELECT id, name, json_array_length(emails) AS count, created FROM batches WHERE name_key IS NOT NULL');
+      const history = await all(tx, `SELECT batch_id, c.ID, Type, Title, Start, "Planned min", "Actual min", Link, "Sent at"
+        FROM classes c JOIN batches b ON c.batch_id = b.id WHERE b.name_key IS NOT NULL ORDER BY c.rowid`);
       const byBatch = Map.groupBy(history, c => c.batch_id);
       return batches.map(({ id, name, count, created }) => {
         const rows = byBatch.get(id) ?? [];
@@ -188,56 +198,72 @@ export function createStore(filename) {
         upcoming.sort((a, b) => a.start.localeCompare(b.start));
         return { name, count, stats: stats(rows, now), recent, slots: slots(rows), upcoming };
       }).sort((a, b) => b.recent.localeCompare(a.recent) || b.name.localeCompare(a.name, undefined, { numeric: true }));
-    }, false);
+    }, 'read');
   }
   // A class time is kind + clock time + length. Templates are the teacher's saved ones.
-  function saveTemplate({ kind, title, time, minutes } = {}) {
+  async function saveTemplate({ kind, title, time, minutes } = {}) {
     title = String(title ?? '').trim();
     if (!['live', 'test'].includes(kind)) throw new Error('Templates are for live classes and tests.');
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('Pick a valid time.');
     if (!Number.isSafeInteger(minutes) || minutes < 15 || minutes > 300) throw new Error('Pick a length between 15 minutes and 5 hours.');
     if (title.length > 256 || /[\r\n]/.test(title)) throw new Error('Use a shorter, one-line title.');
-    sql('INSERT INTO templates (kind, title, time, minutes) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING').run(kind, title, time, minutes);
-    return sql('SELECT id FROM templates WHERE kind = ? AND title = ? AND time = ? AND minutes = ?').get(kind, title, time, minutes).id;
+    await run(db, 'INSERT INTO templates (kind, title, time, minutes) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', kind, title, time, minutes);
+    return (await one(db, 'SELECT id FROM templates WHERE kind = ? AND title = ? AND time = ? AND minutes = ?', kind, title, time, minutes)).id;
   }
   function batchDetail(name) {
-    return transaction(() => {
-      const b = requireBatch(name), now = Date.now();
-      const rows = classes(b.name).sort((a, b) => classTime(b).localeCompare(classTime(a)));
+    return transaction(async tx => {
+      const b = await requireBatch(name, tx), now = Date.now();
+      const rows = (await classes(b.name, tx)).sort((a, b) => classTime(b).localeCompare(classTime(a)));
       return { name: b.name, emails: JSON.parse(b.emails), stats: stats(rows, now), classes: rows.map(c => ({
         type: c.Type, title: c.Title, when: when(classTime(c)), planned: Number(c['Planned min']) || 0,
         actual: Number(c['Actual min']) || 0, attended: Number(c.Attended) || 0, students: Number(c.Students) || 0,
         ended: ended(c, now), note: c.Type === 'noclass' ? c.Note : '',
       })) };
-    }, false);
+    }, 'read');
   }
-  function getOperation(id) {
-    const row = sql('SELECT id, fingerprint, state, data FROM operations WHERE id = ?').get(id);
+  async function getOperation(id) {
+    const row = await one(db, 'SELECT id, fingerprint, state, data FROM operations WHERE id = ?', String(id));
     return row ? { ...row, data: JSON.parse(row.data) } : null;
   }
-  function saveOperation(id, fingerprint, state, data) {
-    sql(`INSERT INTO operations (id, fingerprint, state, data) VALUES (?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint, state = excluded.state, data = excluded.data`)
-      .run(id, fingerprint, state, journalJson(data));
+  async function saveOperation(id, fingerprint, state, data) {
+    await run(db, `INSERT INTO operations (id, fingerprint, state, data) VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint, state = excluded.state, data = excluded.data`,
+      id, fingerprint, state, journalJson(data));
+  }
+  // A sign-in attempt is claimed once, by its matching state, so a replayed callback finds it used.
+  // A wrong state leaves it untouched. Expired and excess attempts are pruned as new ones arrive.
+  async function saveSignIn(hash, data, expires) {
+    await run(db, 'DELETE FROM sign_ins WHERE expires <= ? OR hash NOT IN (SELECT hash FROM sign_ins ORDER BY expires DESC LIMIT 511)', Date.now());
+    await run(db, 'INSERT INTO sign_ins (hash, data, expires) VALUES (?, ?, ?)', hash, JSON.stringify(data), expires);
+  }
+  async function claimSignIn(hash, state) {
+    const row = await one(db, `UPDATE sign_ins SET used = 1 WHERE hash = ? AND used = 0 AND expires > ?
+      AND json_extract(data, '$.state') = ? RETURNING data`, String(hash ?? ''), Date.now(), String(state ?? ''));
+    return row ? JSON.parse(row.data) : null;
   }
   return {
     saveBatch, deleteBatch, saveTemplate,
-    templates: () => sql('SELECT id, kind, title, time, minutes FROM templates ORDER BY id').all().map(t => ({ ...t })),
-    deleteTemplate: id => { sql('DELETE FROM templates WHERE id = ?').run(Number(id)); }, classes, recordClass, setActual, pageBatches, batchDetail, getOperation, saveOperation,
-    batchId: name => batch(name)?.id ?? null,
-    batchName: id => sql('SELECT name FROM batches WHERE id = ? AND name_key IS NOT NULL').get(id)?.name ?? null,
-    recipients: name => JSON.parse(batch(name)?.emails ?? '[]'),
+    templates: () => all(db, 'SELECT id, kind, title, time, minutes FROM templates ORDER BY id'),
+    deleteTemplate: async id => { await run(db, 'DELETE FROM templates WHERE id = ?', Number(id) || 0); },
+    classes: name => classes(name), recordClass, setActual, pageBatches, batchDetail, getOperation, saveOperation, saveSignIn, claimSignIn,
+    // Still there (not cancelled by a newer sign-in or a sign-out) and not expired.
+    signInPending: async hash => !!await one(db, 'SELECT 1 AS found FROM sign_ins WHERE hash = ? AND expires > ?', String(hash ?? ''), Date.now()),
+    dropSignIn: async hash => { if (hash) await run(db, 'DELETE FROM sign_ins WHERE hash = ?', String(hash)); },
+    batchId: async name => (await batch(name))?.id ?? null,
+    batchName: async id => (await one(db, 'SELECT name FROM batches WHERE id = ? AND name_key IS NOT NULL', Number(id) || 0))?.name ?? null,
+    recipients: async name => JSON.parse((await batch(name))?.emails ?? '[]'),
     close: () => db.close(),
-    grant: () => { const g = sql('SELECT email, sealed FROM google_grant WHERE id = 1').get(); return g ? { ...g } : null; },
-    saveGrant: (email, sealed) => { sql(`INSERT INTO google_grant (id, email, sealed) VALUES (1, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET email = excluded.email, sealed = excluded.sealed`).run(email, sealed); },
+    grant: () => one(db, 'SELECT email, sealed FROM google_grant WHERE id = 1'),
+    saveGrant: async (email, sealed) => { await run(db, `INSERT INTO google_grant (id, email, sealed) VALUES (1, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET email = excluded.email, sealed = excluded.sealed`, email, sealed); },
     // Ending the grant ends every session in the same step.
-    clearGrant: () => transaction(() => { sql('DELETE FROM google_grant').run(); sql('DELETE FROM sessions').run(); }),
-    addSession: (hash, now) => { sql('INSERT INTO sessions (hash, created, last_seen) VALUES (?, ?, ?)').run(hash, now, now); },
-    session: hash => { const r = sql('SELECT created, last_seen FROM sessions WHERE hash = ?').get(hash); return r ? { ...r } : null; },
-    touchSession: (hash, now) => { sql('UPDATE sessions SET last_seen = ? WHERE hash = ?').run(now, hash); },
-    dropSession: hash => { sql('DELETE FROM sessions WHERE hash = ?').run(hash); },
-    healthy: () => sql('SELECT 1 AS ok').get().ok === 1,
-    pragmas: () => Object.fromEntries(['journal_mode', 'busy_timeout', 'foreign_keys'].map(p => [p, Object.values(sql('PRAGMA ' + p).get())[0]])),
+    clearGrant: () => transaction(async tx => { await run(tx, 'DELETE FROM google_grant'); await run(tx, 'DELETE FROM sessions'); }),
+    addSession: async (hash, now) => { await run(db, 'INSERT INTO sessions (hash, created, last_seen) VALUES (?, ?, ?)', hash, now, now); },
+    session: hash => one(db, 'SELECT created, last_seen FROM sessions WHERE hash = ?', String(hash)),
+    touchSession: async (hash, now) => { await run(db, 'UPDATE sessions SET last_seen = ? WHERE hash = ?', now, hash); },
+    dropSession: async hash => { await run(db, 'DELETE FROM sessions WHERE hash = ?', String(hash)); },
+    healthy: async () => (await one(db, 'SELECT 1 AS ok'))?.ok === 1,
+    pragmas: async () => Object.fromEntries(await Promise.all(['journal_mode', 'busy_timeout', 'foreign_keys']
+      .map(async p => [p, Object.values(await one(db, 'PRAGMA ' + p))[0]]))),
   };
 }

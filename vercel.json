@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/v2.js": {
+      "maxDuration": 60,
+      "includeFiles": "{v2/public/**,v2/backend/**,apps-script/assets/*.jpg,node_modules/ffmpeg-static/ffmpeg}"
+    }
+  },
+  "routes": [
+    { "src": "/v2(?:/.*)?", "dest": "/api/v2" },
+    { "src": "/(?:api|v2|apps-script|demo|node_modules)(?:/.*)?", "status": 404 },
+    { "src": "/(?:package(?:-lock)?\\.json|vercel\\.json|\\.vercelignore)", "status": 404 }
+  ]
+}
