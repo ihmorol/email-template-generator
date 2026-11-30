@@ -351,7 +351,9 @@ test('an automatic title is not repeated in the subject: no second kind name or 
   assert.equal(live.subject, 'Live Class · Batch 82 · 8 PM, 1 Dec [Rimons IELTS]');
   const rec = await buildMail({ batch, type: 'recorded', source: 'zoom', title: 'Class Recording · Batch 82 · 29 Nov [Rimons IELTS]', rec: { title: 'Zoom name', link: 'https://zoom.us/rec/share/x' } });
   assert.equal(rec.subject, 'Class Recording · Batch 82 · 29 Nov [Rimons IELTS]');
-  assert.match(rec.html, /Class Recording · Batch 82 · 29 Nov \[Rimons IELTS\]/);
+  // The email shows the title without the tag; only the subject carries it.
+  assert.match(rec.html, /class="e-title"[^>]*>Class Recording · Batch 82 · 29 Nov</);
+  for (const m of [live, rec]) { assert.doesNotMatch(m.html, /\[Rimons IELTS\]/); assert.doesNotMatch(m.text, /\[Rimons IELTS\]/); }
   const note = await buildMail({ batch, type: 'message', title: 'Class Time Changed · Batch 82 · 30 Nov [Rimons IELTS]', message: 'Our class moves to Friday.' });
   assert.equal(note.subject, 'Notice · Class Time Changed · Batch 82 · 30 Nov [Rimons IELTS]');
   // A typed title without the kind or a date keeps the usual pattern.
