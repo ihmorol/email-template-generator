@@ -133,6 +133,10 @@ export async function createStore(location, authToken) {
     if (!await one(db, "SELECT 1 AS found FROM pragma_table_info('sessions') WHERE name = 'email'")) {
       await db.batch(['DROP TABLE IF EXISTS sessions', SESSIONS], 'write');
     }
+    // A draft record exists so a retried request never makes a second meeting or draft. After 30 days no retry
+    // is coming, so it goes, with the email copy it holds (links and passcodes). Class history is kept apart.
+    const monthAgo = new Date(Date.now() + 360 * 60000 - 30 * 864e5).toISOString().slice(0, 16).replace('T', ' '); // Dhaka time
+    await run(db, "DELETE FROM operations WHERE json_extract(data, '$.created') < ?", monthAgo);
   } catch (error) {
     db.close();
     throw error;
@@ -162,9 +166,10 @@ export async function createStore(location, authToken) {
       return { name, count: emails.length };
     });
   }
-  // Retire the identity and remove the roster; history can still reference this id.
+  // Deleting takes the batch out of every list but keeps its row: the student emails and its class history stay
+  // in the database (nothing is lost), and the name is free for a new batch.
   async function deleteBatch(name) {
-    await run(db, "UPDATE batches SET name_key = NULL, emails = '[]' WHERE name_key = ?", batchKey(name));
+    await run(db, 'UPDATE batches SET name_key = NULL WHERE name_key = ?', batchKey(name));
   }
   async function recordClass(name, history) {
     if (typeof history?.ID !== 'string' || !history.ID.trim()) throw new Error('A class operation ID is required.');

@@ -28,6 +28,14 @@ V2 is the main site: `/` opens `/v2/`, and the old copy-and-paste generator (ver
 
 5. Start `node v2/server.mjs` from the checkout. Keep `apps-script/assets/` alongside `v2/` (only the JPEGs are reused). For local testing use `APP_ORIGIN=http://localhost:3000` and register `http://localhost:3000/v2/auth/callback` separately; use HTTPS and `NODE_ENV=production` for the live site. Open `/v2/` and sign in. Sign-in lasts until you sign out or leave V2 unused for 180 days, and it survives restarts. Google ends the grant after a password change, a revoke in your Google Account, or 6 months unused; V2 then asks you to sign in again. **Publish the OAuth app ("In production")**: in Testing mode Google expires the grant every 7 days.
 
+## Data and backups
+
+- **What is kept:** batches and their student emails, each class's history (title, time, length, Zoom meeting ID, join link and passcode, so reminders work), saved class times, and for 30 days a record of each draft so a retried request never makes a second meeting or draft.
+- **Nothing is lost by deleting:** a deleted batch leaves your lists, but its student emails and class history stay in the database.
+- **Google:** only the Gmail refresh token is stored, encrypted with `TOKEN_KEY`, which lives in the server settings and never in the database or its backups. Access tokens stay in memory. Sessions are stored as hashes, so a copy of the database holds no usable cookie.
+- **Zoom:** no Zoom credentials are stored; they live only in the server settings. Files you attach go straight from your browser to Gmail.
+- **Backups:** Turso keeps point-in-time copies of the database. To restore, use the Turso dashboard (Vercel → Storage → your database → Open in Turso). In Vercel, mark `TOKEN_KEY`, `GOOGLE_CLIENT_SECRET`, `ZOOM_CLIENT_SECRET` and `TURSO_AUTH_TOKEN` as **Sensitive**.
+
 ## What happens when you click Open in Gmail
 
 - **Live class or Zoom test:** V2 creates a scheduled meeting with the host’s account, then puts the join URL, meeting ID and passcode into the draft. Previewing the email does **not** create a meeting. A reminder reuses the existing class link. For recorded classes, choose a recent cloud recording; after a live class, open batch details to refresh past-meeting statistics when Zoom has them.
