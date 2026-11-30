@@ -1169,7 +1169,7 @@ function startUI() {
     $('delAsk').hidden = !on; $('delBtn').hidden = on;
     if (!on) return;
     const b = batches.find(x => x.name === editingName);
-    $('delQ').textContent = 'Delete ' + editingName + '?' + (b ? ' Its list of ' + plural(b.count, 'student') + ' is removed.' : '') + ' Its class history stays.';
+    $('delQ').textContent = 'Delete ' + editingName + '?' + ' It leaves your batches. Its ' + (b ? plural(b.count, 'student') + ' and ' : '') + 'class history are kept in the database.';
     $('delAsk').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   function doDelete() {
