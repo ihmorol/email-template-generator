@@ -538,7 +538,9 @@ function startUI() {
   // Non-breaking spaces keep "10:00 PM" and "1 h 52 min" whole on narrow screens.
   const recMeta = x => (whenShort(x.start) + (x.minutes ? ' · ' + hours(x.minutes) : '')).replace(/(\d) (AM|PM|h|min)/g, '$1 $2').replace(/ (\d+ min)/, ' $1');
   function thumbFor(x) {
-    const box = document.createElement('span'); box.className = 'thumb'; box.innerHTML = svg(ICON.recorded);
+    const box = document.createElement('span'); box.className = 'thumb';
+    // A recording shows the email banner's look (no text) until, or instead of, its own frame.
+    box.innerHTML = x ? '<span class="art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9.5 7.5v9l7-4.5z"/></svg></span>' : svg(ICON.recorded);
     if (x?.thumb) {
       const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy';
       img.onerror = () => img.remove();

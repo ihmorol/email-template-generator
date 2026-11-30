@@ -1,6 +1,10 @@
-# Keep the static production site exactly as before: the V2 server, the Apps Script
-# version and the demo are not static pages and must not be published with it.
-v2/
-apps-script/
+# The static production site is the root pages. V2 runs as one function (api/v2.js) that needs
+# v2/ and the email banners; vercel.json keeps all of them, and these files, off the public site.
 demo/
 .claude/
+apps-script/*
+!apps-script/assets/
+v2/tests/
+v2/docs/
+**/.env*
+*.sqlite*
