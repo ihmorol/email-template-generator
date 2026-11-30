@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Class mail · Rimons IELTS</title>
+<link rel="icon" href="/v2/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#F4F6FB">
 <style>
 :root{--page:#F4F6FB;--card:#fff;--ink:#0A1226;--ink2:#3B4660;--muted:#5B6478;--line:rgba(10,18,38,.08);--line2:rgba(10,18,38,.18);
@@ -192,6 +193,8 @@ details[open] summary::after{transform:rotate(225deg)}
 .ends b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 #quick{flex-wrap:nowrap;overflow:hidden}
 #quick .chip{flex:none;padding-inline:14px;font-variant-numeric:tabular-nums}
+/* ready messages: two even columns on phones instead of a tall stack */
+@media (max-width:479px){#msgTemplates{display:grid;grid-template-columns:1fr 1fr;gap:8px}#msgTemplates .chip{justify-content:center;padding-inline:10px;font-size:14px;line-height:1.25;text-align:center}}
 /* phones: the three start times share the row equally, so none is cut off */
 @media (max-width:479px){#quick .chip{flex:1 1 0;min-width:0;justify-content:center;padding-inline:6px}}
 .opt{font-weight:400;color:var(--muted)}
@@ -437,7 +440,9 @@ a.link{display:inline-flex;align-items:center;text-decoration:none;margin-top:4p
       </div>
 
       <div id="msgBox">
-        <label class="field" for="msgTitle">Title</label>
+        <span class="field" id="tplLabel">Start from a ready message <span style="font-weight:400;color:var(--muted)">(optional)</span></span>
+        <div class="chips" id="msgTemplates" role="radiogroup" aria-labelledby="tplLabel"></div>
+        <label class="field gap" for="msgTitle">Title</label>
         <input type="text" id="msgTitle" placeholder="December fees">
         <label class="field gap" for="msgText">Message</label>
         <textarea id="msgText" placeholder="Write it the way you would say it. Links become clickable."></textarea>

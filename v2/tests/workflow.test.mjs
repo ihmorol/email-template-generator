@@ -115,7 +115,11 @@ test('HTTP boundary isolates V2, protects RPCs and serves only public banners to
   const post = (path, args, headers = {}) => fetch(base + path, {method: 'POST', redirect: 'manual', headers: {'Content-Type': 'application/json', origin: deps.origin, cookie: 'fixture=owner', ...headers}, body: JSON.stringify(args)});
   assert.equal((await get('/')).status, 404);
   assert.equal((await get('/v2')).headers.get('location'), '/v2/');
-  const login = await get('/v2/'); assert.match(await login.text(), /method="post" action="\/v2\/auth\/login"/);
+  const login = await get('/v2/'), page = await login.text();
+  assert.match(page, /method="post" action="\/v2\/auth\/login"/);
+  assert.match(page, /rel="icon" href="\/v2\/favicon\.svg"/);
+  const icon = await get('/v2/favicon.svg'); // public, so the sign-in page shows it too
+  assert.equal(icon.status, 200); assert.equal(icon.headers.get('content-type'), 'image/svg+xml');
   assert.equal((await post('/v2/auth/login', [])).status, 303);
   const banner = await get('/v2/assets/live.jpg'); assert.equal(banner.status, 200); assert.equal(banner.headers.get('content-type'), 'image/jpeg');
   assert.equal((await post('/v2/api/pageData', [], {cookie: ''})).status, 401);

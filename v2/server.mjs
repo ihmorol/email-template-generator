@@ -12,7 +12,7 @@ import mail from './backend/mail.cjs';
 const publicDir = new URL('./public/', import.meta.url);
 const json = (res, status, value) => { res.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}); res.end(JSON.stringify(value ?? null)); };
 const redirect = (res, to) => { res.writeHead(303, {Location: to}); res.end(); };
-const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#F4F6FB"><title>Sign in · Class mail</title>
+const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#F4F6FB"><title>Sign in · Class mail</title><link rel="icon" href="/v2/favicon.svg" type="image/svg+xml">
 <body style="margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#F4F6FB;color:#0A1226;font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
 <main style="width:100%;max-width:400px;padding:32px 28px;border-radius:20px;background:#fff;box-shadow:0 1px 2px rgba(10,18,38,.06),0 8px 24px -8px rgba(10,18,38,.12)">
 <p style="margin:0 0 4px;color:#5B6478;font-size:14px">Rimons IELTS</p>
@@ -93,6 +93,10 @@ export async function createHandler({origin, auth, gmail, zoom, store, assetBase
       if (req.method === 'POST' && path === '/v2/auth/logout') return await auth.logout(req, res);
       if (req.method === 'GET' && path === '/v2') return redirect(res, '/v2/');
       if (req.method === 'GET' && path === '/v2/health') { const ok = await store.healthy().catch(() => false); return json(res, ok ? 200 : 503, {ok}); }
+      if (req.method === 'GET' && path === '/v2/favicon.svg') {
+        const svg = await readFile(new URL('favicon.svg', publicDir));
+        res.writeHead(200, {'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400'}); return res.end(svg);
+      }
       if (req.method === 'GET' && /^\/v2\/assets\/(live|recorded|reminder|resources|noclass|notice|test)\.jpg$/.test(path)) {
         const bytes = await readFile(bannerPath(path.slice(11, -4)));
         res.writeHead(200, {'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400'}); return res.end(bytes);

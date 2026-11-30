@@ -1,4 +1,5 @@
 import { uploadAttachments } from './attachments.mjs';
+import { autoTitle, TEMPLATES } from './titles.mjs';
 
 const expired = 'You are signed out. Sign in again to continue; choose any files again afterwards.';
 async function checkResponse(response) {
@@ -118,6 +119,7 @@ export function reserveGmailTab(open = () => window.open('about:blank', '_blank'
 function startUI() {
   const drafts = draftRequests({origin: location.origin, upload: uploadAttachments});
   let drafting = false;
+  let tpl = null, msgTouched = false; // the ready message in use, and whether its title was typed over
   let titleTouched = false, batches = [], zoomOn = false, recsOn = false, kind = 'live', paste = { live: false, recorded: false }, recs = null, kit = null, timer, seq = 0;
   const pasted = { live: '', recorded: '' };
   // Several batches: `picked` is the main batch, `also` the others (up to 9 more). Single is the default.
@@ -269,13 +271,13 @@ function startUI() {
     const set = kind === 'test' ? 'test' : 'live';
     if (lenFor === set) return;
     lenFor = set;
-    const keep = read('len:' + set) || String(LENGTHS[set][set === 'test' ? 2 : 0][0]);
+    const keep = read('len2:' + set) || String(LENGTHS[set][set === 'test' ? 2 : 1][0]);
     const box = $('lenChips'); box.innerHTML = '';
     LENGTHS[set].forEach(([v, t]) => {
       const l = document.createElement('label');
       l.innerHTML = '<input type="radio" name="minutes"><span></span>';
       const r = l.querySelector('input'); r.value = v; r.checked = String(v) === keep;
-        r.onchange = () => { store('len:' + set, String(v)); syncWhen(); };
+        r.onchange = () => { store('len2:' + set, String(v)); syncWhen(); };
       l.querySelector('span').textContent = t;
       box.append(l);
     });
@@ -627,10 +629,22 @@ function startUI() {
     return day + ', ' + d + ' ' + mon + ', ' + ((h % 12) || 12) + ':' + String(mi).padStart(2, '0') + (h < 12 ? ' AM' : ' PM');
   }
 
-  // Titles start empty: an untitled class is called "Live class", a recording keeps its Zoom name.
+  // Titles fill themselves from the kind, batch and time ("Rimons IELTS Live Class · Batch 82 · 9 PM, 1 Dec")
+  // until the teacher types their own; clearing the box brings the automatic one back.
   const TITLES = ['zTitle', 'title', 'resTitle'];
+  function autoFor(k) {
+    const batches = [picked, ...(multi ? also : [])], today = ymd(new Date());
+    if (k === 'message') return autoTitle({ kind: k, batches, day: today, topic: tpl?.topic });
+    if (k === 'resources') return autoTitle({ kind: k, batches, day: today });
+    if (k === 'recorded') return autoTitle({ kind: k, batches, day: source() === 'zoom' ? (chosenRec()?.start || '').slice(0, 10) : '' });
+    return autoTitle({ kind: k, batches, start: timed() ? $('start').value : '' });
+  }
+  function autoFill() {
+    if (!titleTouched) { const t = autoFor(kind === 'message' ? 'live' : kind); TITLES.forEach(id => { $(id).value = t; }); }
+    if (!msgTouched) $('msgTitle').value = autoFor('message');
+  }
   function fillTitle() {
-    if (!titleTouched) TITLES.forEach(id => { $(id).value = ''; });
+    autoFill();
     if (timed()) renderQuick();
   }
 
@@ -661,7 +675,7 @@ function startUI() {
     if (!clock) return;
     const [h, m] = clock.split(':').map(Number), end = h * 60 + m + Number(minutes());
     const t = pad(Math.floor(end / 60) % 24) + ':' + pad(end % 60);
-    $('endsAt').innerHTML = 'Ends <b></b>' + (end >= 1440 ? ' next day' : '');
+    $('endsAt').innerHTML = 'Ends about <b></b>' + (end >= 1440 ? ' next day' : '');
     $('endsAt').querySelector('b').textContent = timeText(t);
   }
   function markQuick() { document.querySelectorAll('input[name=slot]').forEach(r => { r.checked = r.value === clock; }); }
@@ -688,6 +702,35 @@ function startUI() {
     TITLES.forEach(o => { if (o !== id) $(o).value = $(id).value; });
     if (!titleTouched) fillTitle();
   }));
+  $('msgTitle').addEventListener('input', () => { msgTouched = $('msgTitle').value.trim() !== ''; if (!msgTouched) autoFill(); });
+
+  // Ready-made messages: one tap fills the title and text; anything in [brackets] still needs filling in.
+
+  function renderTemplates() {
+    const box = $('msgTemplates'); box.innerHTML = '';
+    TEMPLATES.forEach(t => {
+      const l = document.createElement('label'); l.className = 'chip';
+      l.innerHTML = '<input type="radio" name="tpl"><span></span>';
+      const r = l.querySelector('input'); r.value = t.id; r.checked = tpl?.id === t.id;
+      l.querySelector('span').textContent = t.label;
+      r.onchange = () => useTemplate(t);
+      box.append(l);
+    });
+  }
+  function useTemplate(t) {
+    const before = { tpl, text: $('msgText').value, title: $('msgTitle').value, touched: msgTouched };
+    const own = before.text.trim() && before.text !== before.tpl?.text;
+    tpl = t; msgTouched = false; $('msgText').value = t.text; autoFill(); schedule(0);
+    const gap = t.text.indexOf('[');
+    if (gap >= 0) { $('msgText').focus(); $('msgText').setSelectionRange(gap, t.text.indexOf(']', gap) + 1); }
+    // Your own words are never lost to a tap: one step back.
+    if (own) say('Your message was replaced by “' + t.label + '”.', true, { label: 'Undo', run: () => {
+      tpl = before.tpl; msgTouched = before.touched; $('msgText').value = before.text; $('msgTitle').value = before.title;
+      renderTemplates(); autoFill(); schedule(0); unsay();
+    } });
+  }
+  $('msgText').addEventListener('input', () => { if (tpl && !$('msgText').value.trim()) { tpl = null; renderTemplates(); autoFill(); } });
+  renderTemplates();
 
   // Zoom in plain words: not connected, connected with a problem, or fine (no note).
   function showZoomNote(z) {
@@ -819,6 +862,7 @@ function startUI() {
     clearTimeout(timer); seq++;
     const state = t => { $('state').textContent = t; };
     const invalid = t => { hidePreview(); state(t); };
+    autoFill();
     const f = form();
     drafts.observe(f, activeFiles());
     if (!drafts.retryable) $('checkDrafts').hidden = true;
@@ -841,6 +885,7 @@ function startUI() {
       if (!f.from || !f.back) return invalid('');
     } else if (kind === 'message') {
       if (!f.title.trim() || !f.message.trim()) return invalid('Write a title and a message to see the email');
+      if (/\[[^\]\n]*\]/.test(f.message)) return invalid('Fill in the parts in [brackets] to see the email');
     }
     $('sendBtn').disabled = true;
     showKit(null);
@@ -931,7 +976,7 @@ function startUI() {
     showReady(ready, openDraft(ready.draftUrl));
     ['invite', 'title', 'zTitle', 'tip', 'testLink', 'resTitle', 'resNote', 'linkIn', 'breakNote', 'msgTitle', 'msgText'].forEach(id => { $(id).value = ''; });
     pasted.live = pasted.recorded = '';
-    titleTouched = false;
+    titleTouched = false; msgTouched = false; tpl = null; renderTemplates();
     res = []; links = []; $('fileNote').textContent = ''; $('linkNote').textContent = ''; renderFiles();
     off = ''; backDay = ''; remPick = ''; lastReason = '';
     resetWhen();
