@@ -166,6 +166,39 @@ test('a 2.2 database keeps its Google grant; old sessions end', async t => {
   assert.deepEqual(await store.grants(), [{ email: 'owner@example.com', sealed: 'sealed-old' }]);
 });
 
+test('deleting a batch keeps its student emails and class history in the database', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'class-mail-store-')), filename = join(dir, 'keep.sqlite');
+  let store = await createStore(filename);
+  t.after(async () => { store.close(); globalThis.gc?.(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }).catch(() => {}); });
+  await store.saveBatch('', 'Batch 82', 'a@example.com, b@example.com');
+  await store.recordClass('Batch 82', { ID: 'c1', Type: 'live', Start: '2026-11-20T20:00', Title: 'Class 1' });
+  await store.deleteBatch('Batch 82');
+  assert.deepEqual((await store.pageBatches()).map(b => b.name), []);
+  await store.saveBatch('', 'Batch 82', 'new@example.com'); // the name is free again
+  store.close();
+  const { createClient } = await import('@libsql/client/sqlite3');
+  const raw = createClient({ url: pathToFileURL(filename).href });
+  const rows = (await raw.execute('SELECT name, name_key, emails FROM batches ORDER BY id')).rows.map(r => ({ ...r }));
+  const history = (await raw.execute('SELECT ID, batch_id FROM classes')).rows.map(r => ({ ...r }));
+  raw.close();
+  assert.deepEqual(rows, [{ name: 'Batch 82', name_key: null, emails: '["a@example.com","b@example.com"]' }, { name: 'Batch 82', name_key: 'batch 82', emails: '["new@example.com"]' }]);
+  assert.deepEqual(history, [{ ID: 'c1', batch_id: 1 }]);
+  store = await createStore(filename);
+});
+
+test('draft records older than 30 days are removed when the database opens; newer ones stay', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'class-mail-store-')), filename = join(dir, 'ops.sqlite');
+  let store = await createStore(filename);
+  t.after(async () => { store.close(); globalThis.gc?.(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }).catch(() => {}); });
+  const dhaka = days => new Date(Date.now() + 360 * 60000 - days * 864e5).toISOString().slice(0, 16).replace('T', ' ');
+  await store.saveOperation('old', 'f', 'complete', { created: dhaka(31) });
+  await store.saveOperation('new', 'f', 'complete', { created: dhaka(29) });
+  store.close();
+  store = await createStore(filename);
+  assert.equal(await store.getOperation('old'), null);
+  assert.ok(await store.getOperation('new'));
+});
+
 test('operation snapshots survive reopening, upsert atomically, and never accept attachment or credential payloads', async t => {
   const f = await fixture(t), id = classId, fingerprint = "form's digest";
   let store = f.store;
