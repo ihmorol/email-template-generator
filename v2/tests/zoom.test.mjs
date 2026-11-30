@@ -207,6 +207,16 @@ test('recordings with a Zoom-hosted video get a thumbnail id; frames come only f
   assert.deepEqual(grabs, [[video.download_url, 'server-only-token', 360]]);
 });
 
+test('a fresh server instance lists the recordings once to find a thumbnail it has not seen', async () => {
+  const video = { id: 'file-1', file_type: 'MP4', download_url: 'https://us02web.zoom.us/rec/download/abc' };
+  const { zoom, calls } = fixture([token(listScope), Response.json({ meetings: [
+    { topic: 'Speaking', duration: 10, start_time: '2026-11-20T14:00:00Z', share_url: 'https://zoom.us/rec/share/a', recording_files: [video] },
+  ] })], { grabFrame: async () => Buffer.from('jpeg') });
+  const [a, b] = await Promise.all([zoom.frame('file-1'), zoom.frame('file-1')]);
+  assert.deepEqual(a, Buffer.from('jpeg')); assert.deepEqual(b, a);
+  assert.equal(calls.filter(c => /recordings/.test(c.url)).length, 1); // shared, not one list per request
+});
+
 // Zoom's recordings list gives only a coded passcode (recording_play_passcode) and a share link without it.
 const rec = (extra = {}) => ({ uuid: 'abc/==', topic: 'Speaking', duration: 60, start_time: '2026-11-20T14:00:00Z', share_url: 'https://zoom.us/rec/share/s1', recording_play_passcode: 'CODED', ...extra });
 const settingsScope = 'cloud_recording:read:recording_settings:admin';

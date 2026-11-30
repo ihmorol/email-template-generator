@@ -1,9 +1,14 @@
 import { execFile } from 'node:child_process';
 import { randomInt } from 'node:crypto';
+import { existsSync } from 'node:fs';
+
+// The bundled ffmpeg (ffmpeg-static, needed on serverless hosts), else one on the PATH.
+const bundled = await import('ffmpeg-static').then(m => m.default, () => null);
+const FFMPEG = bundled && existsSync(bundled) ? bundled : 'ffmpeg';
 
 // One small JPEG from a recording, read with HTTP range requests (not the whole video).
 // ponytail: the token is an ffmpeg argument, visible to other local users of the server; fine for a one-user host.
-const ffmpegFrame = (url, token, seconds) => new Promise(resolve => execFile('ffmpeg', ['-v', 'error', '-ss', String(seconds),
+const ffmpegFrame = (url, token, seconds) => new Promise(resolve => execFile(FFMPEG, ['-v', 'error', '-ss', String(seconds),
   '-headers', 'Authorization: Bearer ' + token + '\r\n', '-i', url, '-frames:v', '1', '-vf', 'scale=240:-2', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'],
   { encoding: 'buffer', timeout: 30_000, maxBuffer: 1 << 20, windowsHide: true }, (error, out) => resolve(error || !out.length ? null : out)));
 
@@ -35,6 +40,7 @@ function attendeeLink(value) {
 
 export function createZoom({ account, id, secret, host, fetchImpl = fetch, grabFrame = ffmpegFrame } = {}) {
   const videos = new Map(); // thumbnail id -> { url, minutes }, only for recordings this server listed
+  let relisting = null;
   const configured = [account, id, secret].every(value => text(value).trim());
   const user = text(host).trim();
   const userPath = /^[\w+@.-]+$/.test(user) && !/^\.+$|^me$/i.test(user) ? `/users/${encodeURIComponent(user)}` : null;
@@ -207,6 +213,8 @@ export function createZoom({ account, id, secret, host, fetchImpl = fetch, grabF
   }
 
   async function frame(fileId) {
+    // A new server instance (serverless) has not listed the recordings yet: list them once, then look again.
+    if (!videos.has(fileId)) await (relisting ??= recordings().catch(() => null).finally(() => { relisting = null; }));
     const video = videos.get(fileId);
     if (!video) return null;
     const auth = await authorized('recordings');

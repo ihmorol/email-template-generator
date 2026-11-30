@@ -30,6 +30,8 @@ function validateForm(form) {
 }
 
 export function createWorkflow({store, zoom, gmail, origin, assetBase = origin + '/v2/assets/'}) {
+  // ponytail: per-instance guard; the page sends one request per draft, and saved states stop a replay.
+  // Two simultaneous requests on two serverless instances could both start; add a database claim if that is ever seen.
   const busy = new Set();
   async function exclusive(id, action) {
     if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid draft request.');
@@ -45,12 +47,12 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
   };
   const ZOOM_UNSURE = 'Zoom didn’t confirm the meeting. Look in your Zoom meetings: if it is there, paste its invitation instead. If not, press Make a new draft.';
   const GMAIL_UNSURE = 'Gmail didn’t confirm this draft. Look in Gmail Drafts: if the email is there, use it. If not, press Make a new draft.';
-  const options = form => ({classes: store.classes(form.batch), bannerBase: assetBase});
+  const options = async form => ({classes: await store.classes(form.batch), bannerBase: assetBase});
   // The chosen batches in order, each once (by the store's own identity); every one must still exist.
-  function batchNames(form) {
+  async function batchNames(form) {
     const seen = new Set(), names = [];
     for (const name of [form.batch, ...(form.also ?? [])]) {
-      const id = name.trim() ? store.batchId(name) : null;
+      const id = name.trim() ? await store.batchId(name) : null;
       if (id == null) throw new Error(names.length ? `The batch "${name}" no longer exists. Reload the page.` : 'Pick a batch first.');
       if (seen.has(id)) continue;
       seen.add(id); names.push(name);
@@ -58,9 +60,9 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
     return names;
   }
   // Every student of the chosen batches, each address once.
-  function roster(names) {
+  async function roster(names) {
     const seen = new Set(), to = [];
-    for (const name of names) for (const email of store.recipients(name)) {
+    for (const name of names) for (const email of await store.recipients(name)) {
       const key = email.toLowerCase();
       if (!seen.has(key)) { seen.add(key); to.push(email); }
     }
@@ -73,59 +75,60 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
     const d = op.data, m = d.mail;
     return {count: d.recipients.length, subject: m.subject, zoom: !!d.meeting, html: m.copyHtml, copy: kit(m, d.recipients), ...gmailLinks(email, d.messageId)};
   }
-  function complete(op, messageId) {
+  async function complete(op, messageId) {
     const d = op.data, ids = d.batchIds ?? [d.batchId];
     // The class goes into every chosen batch's history, with that batch's own student count. The main batch keeps
     // the operation ID (reminders and stats look it up); the others get a suffix, since class IDs are unique.
-    ids.forEach((batchId, i) => {
-      const name = store.batchName(batchId);
-      if (name) store.recordClass(name, {...d.mail.history, ID: i ? op.id + '#' + (i + 1) : op.id,
-        Students: ids.length > 1 ? store.recipients(name).length : d.recipients.length, 'Sent at': d.created});
-    });
+    for (const [i, batchId] of ids.entries()) {
+      const name = await store.batchName(batchId);
+      if (name) await store.recordClass(name, {...d.mail.history, ID: i ? op.id + '#' + (i + 1) : op.id,
+        Students: ids.length > 1 ? (await store.recipients(name)).length : d.recipients.length, 'Sent at': d.created});
+    }
     d.messageId = messageId;
-    store.saveOperation(op.id, op.fingerprint, 'complete', d);
+    await store.saveOperation(op.id, op.fingerprint, 'complete', d);
     op.state = 'complete';
   }
   async function prepare(id, form, session) {
     validateForm(form);
     const fingerprint = createHash('sha256').update(JSON.stringify(form)).digest('hex');
-    let op = store.getOperation(id);
+    let op = await store.getOperation(id);
     if (op && op.fingerprint !== fingerprint) throw new Error('The form changed. Start a new draft.');
     if (!op) {
-      const names = batchNames(form), recipients = roster(names), batchIds = names.map(n => store.batchId(n));
+      const names = await batchNames(form), recipients = await roster(names);
+      const batchIds = await Promise.all(names.map(n => store.batchId(n)));
       // Validate everything before creating an external meeting or draft.
-      await mail.buildMail(form, options(form));
+      await mail.buildMail(form, await options(form));
       op = {id, fingerprint, state: 'new', data: {batchId: batchIds[0], batchIds, recipients, created: new Date(Date.now() + 360 * 60000).toISOString().slice(0, 16).replace('T', ' ')}};
     }
     const d = op.data;
-    const save = state => { store.saveOperation(id, fingerprint, state, d); op.state = state; };
+    const save = async state => { await store.saveOperation(id, fingerprint, state, d); op.state = state; };
     if (op.state === 'complete') return ready(op, session.email);
     if (op.state === 'creatingMeeting') throw unsure(session, ZOOM_UNSURE);
     if (op.state === 'creatingDraft') throw unsure(session, GMAIL_UNSURE);
     if (!d.mail) {
-      d.mail = await mail.buildMail(form, {...options(form), real: true, createMeeting: async (...args) => {
+      d.mail = await mail.buildMail(form, {...await options(form), real: true, createMeeting: async (...args) => {
         if (d.meeting) return d.meeting;
-        save('creatingMeeting');
+        await save('creatingMeeting');
         try { d.meeting = await zoom.meeting(...args); } catch (e) {
-          if (e.notCreated) { save('new'); throw e; }
+          if (e.notCreated) { await save('new'); throw e; }
           throw unsure(session, ZOOM_UNSURE, e);
         }
-        save('meetingReady');
+        await save('meetingReady');
         return d.meeting;
       }});
-      save('built');
+      await save('built');
     }
     const m = d.mail;
     const payload = {owner: session.email, recipients: d.recipients, subject: m.subject, text: m.text, html: m.html};
     if (!d.draftId) {
-      save('creatingDraft');
+      await save('creatingDraft');
       let draft;
       try { draft = await gmail.draft(session.accessToken, payload); } catch (e) {
-        if (e.notCreated) { save('built'); throw e; }
+        if (e.notCreated) { await save('built'); throw e; }
         throw unsure(session, GMAIL_UNSURE, e);
       }
       d.draftId = draft.id; d.messageId = draft.messageId;
-      save('draftReady');
+      await save('draftReady');
     }
     if (form.files?.length) {
       // An attachment update replaces the message ID, not the draft ID. Recover if the browser lost the acknowledgement.
@@ -136,32 +139,32 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
         }
       }
       const {uploadUrl} = await gmail.beginAttachmentUpload(session.accessToken, d.draftId);
-      save('awaitingFiles');
+      await save('awaitingFiles');
       return {...ready(op, session.email), attachment: {...payload, uploadUrl}};
     }
-    complete(op, d.messageId);
+    await complete(op, d.messageId);
     return ready(op, session.email);
   }
   // The saved operation state, in the words the page shows as steps. Read-only; safe to poll.
   const STEP = {creatingMeeting: 'zoom', meetingReady: 'gmail', built: 'gmail', creatingDraft: 'gmail', draftReady: 'files', awaitingFiles: 'files', complete: 'done'};
   return {
-    status(id) {
+    async status(id) {
       if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid draft request.');
-      return STEP[store.getOperation(id)?.state] ?? 'waiting';
+      return STEP[(await store.getOperation(id))?.state] ?? 'waiting';
     },
     async preview(form) {
       validateForm(form);
-      const to = roster(batchNames(form)), m = await mail.buildMail(form, options(form));
+      const to = await roster(await batchNames(form)), m = await mail.buildMail(form, await options(form));
       return {count: to.length, html: m.html, subject: m.subject, copy: automatic(form) ? null : kit(m, to)};
     },
     prepareDraft: (id, form, session) => exclusive(id, () => prepare(id, form, session)),
     finishDraft: (id, messageId, session) => exclusive(id, async () => {
-      const op = store.getOperation(id);
+      const op = await store.getOperation(id);
       if (!op || !['awaitingFiles', 'complete'].includes(op.state)) throw new Error('No attachment draft is waiting.');
       if (op.state !== 'complete') {
         const current = await gmail.getMessageId(session.accessToken, op.data.draftId);
         if (current === op.data.messageId || current !== messageId) throw new Error('Gmail has not confirmed the attachment update. Check Drafts.');
-        complete(op, current);
+        await complete(op, current);
       }
       return gmailLinks(session.email, op.data.messageId);
     }),
