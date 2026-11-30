@@ -14,13 +14,12 @@ const clockText = hm => {
 const dayText = ymd => { const [, mo, d] = ymd.split('-').map(Number); return d + ' ' + MONTHS[mo - 1]; };
 const batchText = names => names.length <= 2 ? names.join(' & ') : names[0] + ' + ' + (names.length - 1) + ' more';
 
-// "Live Class · Batch 82 · 9 PM, 1 Dec [Rimons IELTS]": what it is first, the brand last in brackets.
+// "Live Class · Batch 82 · 9 PM, 1 Dec". The brand, "[Rimons IELTS]", is added to the email subject only.
 // start: "YYYY-MM-DDTHH:MM" for a timed class; day: "YYYY-MM-DD" when only the date is known;
 // topic: a message template's name instead of the kind.
-const branded = text => text + ' [' + BRAND + ']';
 export function autoTitle({ kind, batches = [], start = '', day = '', topic = '' }) {
   const when = start ? clockText(start.slice(11, 16)) + ', ' + dayText(start.slice(0, 10)) : day ? dayText(day) : '';
-  return branded([topic || NAMES[kind] || 'Notice', batchText(batches.filter(Boolean)), when].filter(Boolean).join(' · '));
+  return [topic || NAMES[kind] || 'Notice', batchText(batches.filter(Boolean)), when].filter(Boolean).join(' · ');
 }
 
 // Messages a busy teacher sends often. Words in [brackets] are the details to fill in; the page will
@@ -45,8 +44,8 @@ export const TEMPLATES = [
 // A recording keeps the name it has in Zoom, unless that is Zoom's default ("… Zoom Meeting",
 // "Personal Meeting Room"); then the automatic title. A class V2 named "Live Class …" becomes "Class Recording …".
 export function recordingTitle(zoomName, fallback) {
-  const name = String(zoomName ?? '').trim();
+  // Earlier versions named meetings "Rimons IELTS Live Class …" and "Live Class … [Rimons IELTS]".
+  const name = String(zoomName ?? '').replace(/\s*\[Rimons IELTS\]\s*$/, '').replace(/^Rimons IELTS (?=Live Class\b)/, '').trim();
   if (!name || /zoom meeting$|personal meeting room/i.test(name)) return fallback;
-  const old = name.match(/^Rimons IELTS Live Class\b(.*)$/); // how 2.4.0 named its meetings
-  return old ? branded(NAMES.recorded + old[1]) : name.replace(/^Live Class\b/, NAMES.recorded);
+  return name.replace(/^Live Class\b/, NAMES.recorded);
 }

@@ -154,8 +154,10 @@ export function createWorkflow({store, zoom, gmail, origin, assetBase = origin +
     },
     async preview(form) {
       validateForm(form);
-      const to = await roster(await batchNames(form)), m = await mail.buildMail(form, await options(form));
-      return {count: to.length, html: m.html, subject: m.subject, copy: automatic(form) ? null : kit(m, to)};
+      // No batch picked yet: the email still shows as chosen, with nobody to send it to.
+      const names = form.batch.trim() ? await batchNames(form) : [], to = names.length ? await roster(names) : [];
+      const m = await mail.buildMail(names.length ? form : {...form, batch: 'No batch yet'}, await options(form));
+      return {count: to.length, html: m.html, subject: m.subject, copy: automatic(form) || !to.length ? null : kit(m, to)};
     },
     prepareDraft: (id, form, session) => exclusive(id, () => prepare(id, form, session)),
     finishDraft: (id, messageId, session) => exclusive(id, async () => {
