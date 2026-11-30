@@ -1,10 +1,10 @@
 # Class mail at `/v2`
 
-The old email generator stays at `/`. V2 is a separate, single-owner Node 24 service. It keeps its data in SQLite through libSQL: a Turso database in production on Vercel, or a local file. Run `npm install` once at the repository root (it adds `@libsql/client` and `ffmpeg-static` for recording thumbnails). There are no Google Sheets to maintain or Apps Script projects to deploy. It starts with an empty roster. Add a batch and paste its addresses once; sign in as the same owner on another device to see it there. There is no automatic import from the static demo or Sheets.
+V2 is the main site: `/` opens `/v2/`, and the old copy-and-paste generator (version 1) is at `/v1/`. V2 is a single-owner Node 24 service. It keeps its data in SQLite through libSQL: a Turso database in production on Vercel, or a local file. Run `npm install` once at the repository root (it adds `@libsql/client` and `ffmpeg-static` for recording thumbnails). There are no Google Sheets to maintain or Apps Script projects to deploy. It starts with an empty roster. Add a batch and paste its addresses once; sign in as the same owner on another device to see it there. There is no automatic import from the static demo or Sheets.
 
 ## One-time setup
 
-1. **Host on Vercel (the live site):** `vercel.json` sends `/v2` and `/v2/*` to one function, `api/v2.js`; every other path stays the static site exactly as before. In the Vercel project:
+1. **Host on Vercel (the live site):** `vercel.json` sends `/v2` and `/v2/*` to one function, `api/v2.js`, and `/` to `/v2/`; version 1 is the static pages in `v1/`, and its old addresses (`/live-form.html` and so on) forward to `/v1/`. In the Vercel project:
    - **Storage → Create Database → Turso**, connected to this project. It adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. V2 creates its tables on first use.
    - **Settings → Environment Variables (Production):** the settings in step 4, with `APP_ORIGIN=https://YOUR-DOMAIN` and `NODE_ENV=production`. Leave `DATABASE_PATH` unset.
    - Google sign-in works only on `APP_ORIGIN`, so preview deployments show the sign-in page but cannot finish it.
@@ -41,7 +41,7 @@ SQLite holds student email addresses, class records, meeting join details and dr
 
 Run `node --test v2/tests/*.test.mjs` for offline checks. They do not access real accounts. For the first **live** check, use only a batch containing your own address:
 
-1. Open `/` and `/v2/` separately. Verify the old generator is unchanged, sign-in is required for V2, and the batch saved on one device appears on another.
+1. Open `/` (it should land on `/v2/`) and `/v1/`. Verify the old generator works at `/v1/`, sign-in is required for V2, and the batch saved on one device appears on another.
 2. Preview a live class. Check that **no** Zoom meeting exists yet. Click **Open in Gmail** once; verify **one** scheduled meeting in the host’s Zoom account and that the matching draft has the intended time, join URL, BCC and account. Check that nothing is in Sent.
 3. Create a resource draft with one small PDF. Open the attachment **from that draft in Gmail**. Confirm it is the right file, not a link or placeholder. Check the fallback Drafts link on your phone as well. Do not use real recipients until both checks pass.
 4. With a recent cloud recording or a finished test class, verify the recording picker and past-meeting stats against Zoom. Cloud recording, attendance availability and Gmail’s mobile navigation depend on the connected accounts and client. Clean up the test drafts and meeting in their respective accounts.
