@@ -208,3 +208,15 @@ test('several batches: the 499 BCC limit counts all of them together', async t =
   await store.saveBatch('', 'Big B', Array.from({length: 300}, (_, i) => `b${i}@example.com`).join(','));
   await assert.rejects(workflow.prepareDraft(randomUUID(), {...live, batch: 'Big A', also: ['Big B']}, session), /499/);
 });
+
+test('with no batch picked the preview still shows the email, with nobody to send it to; a draft still needs a batch', async t => {
+  const {workflow, calls} = await fixture(t);
+  for (const form of [{...live, batch: ''}, {batch: '', type: 'message', title: 'Class Time Changed [Rimons IELTS]', message: 'Moves to [day].'},
+    {batch: '', type: 'noclass', from: '2030-06-01', back: '2030-06-03', reason: 'Holiday'}]) {
+    const p = await workflow.preview(form);
+    assert.equal(p.count, 0, form.type); assert.equal(p.copy, null, form.type);
+    assert.match(p.html, /<table/, form.type); assert.match(p.subject, /\[Rimons IELTS\]$/, form.type);
+  }
+  await assert.rejects(workflow.prepareDraft(randomUUID(), {...live, batch: ''}, session), /Pick a batch first/);
+  assert.equal(calls.meetings, 0); assert.equal(calls.drafts, 0);
+});

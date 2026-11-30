@@ -120,6 +120,7 @@ function startUI() {
   const drafts = draftRequests({origin: location.origin, upload: uploadAttachments});
   let drafting = false;
   let tpl = null, msgTouched = false; // the ready message in use, and whether its title was typed over
+  let hold = ''; // why the email can be seen but not yet made into a draft ("Pick a batch …")
   let titleTouched = false, batches = [], zoomOn = false, recsOn = false, kind = 'live', paste = { live: false, recorded: false }, recs = null, kit = null, timer, seq = 0;
   const pasted = { live: '', recorded: '' };
   // Several batches: `picked` is the main batch, `also` the others (up to 9 more). Single is the default.
@@ -875,7 +876,11 @@ function startUI() {
     const f = form();
     drafts.observe(f, activeFiles());
     if (!drafts.retryable) $('checkDrafts').hidden = true;
-    if (!f.batch) return invalid(batches.length ? 'Pick a batch first' : '');
+    hold = '';
+    if (!f.batch) {
+      if (kind === 'reminder') return invalid(batches.length ? 'Pick a batch to choose its class' : 'Add a batch first');
+      hold = batches.length ? 'Pick a batch to make the draft' : 'Add a batch to make the draft';
+    }
     if (timed()) {
       if (new Date(f.start) < new Date()) return invalid('That time has already passed. Pick a later time');
       if (kind === 'test' && f.where === 'link' && !/https?:\/\//.test(f.testLink)) return invalid('Paste the test link to see the email');
@@ -894,7 +899,7 @@ function startUI() {
       if (!f.from || !f.back) return invalid('');
     } else if (kind === 'message') {
       if (!f.title.trim() || !f.message.trim()) return invalid('Write a title and a message to see the email');
-      if (/\[[^\]\n]*\]/.test(f.message)) return invalid('Fill in the parts in [brackets] to see the email');
+      if (/\[[^\]\n]*\]/.test(f.message)) hold ||= 'Fill in the parts in [brackets], then make the draft';
     }
     $('sendBtn').disabled = true;
     showKit(null);
@@ -911,8 +916,9 @@ function startUI() {
       setFrame($('frame'), p.html);
       showKit(p.copy);
       if (kind === 'recorded' && chosenRec()?.protected === false) $('state').textContent = 'This recording has no passcode, so anyone with the link can watch it. Turn on a passcode in Zoom (Recordings › Share) before sending.';
-      $('sendLabel').textContent = drafts.retryable ? 'Try again' : 'Open in Gmail · ' + plural(p.count, 'student');
-      $('sendBtn').disabled = p.count === 0;
+      if (hold) $('state').textContent = hold;
+      $('sendLabel').textContent = drafts.retryable ? 'Try again' : 'Open in Gmail' + (p.count ? ' · ' + plural(p.count, 'student') : '');
+      $('sendBtn').disabled = p.count === 0 || !!hold;
       $('sendBar').hidden = false;
       if (!drafting) $('progress').hidden = true; // a new form: the last attempt's steps no longer apply
     }, null, e => {

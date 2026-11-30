@@ -279,6 +279,11 @@ async function buildMail(form, { real = false, classes = [], createMeeting = nul
   const banner = KINDS[kind].banner;
   const urls = bannerUrls(bannerBase, banner);
   const { d, log } = await MAKERS_[kind](form, { real, classes, createMeeting, batch });
+  // A title that leads the subject is cut again after the tag comes off, so no half tag is left in it.
+  const led = d.title && d.subjectParts?.[0] && d.title.startsWith(d.subjectParts[0].replace(/…$/, ''));
+  if (d.title) d.title = d.title.replace(BRAND_TAG_, '').trim() || d.title;
+  if (led) d.subjectParts[0] = clip_(d.title);
+  if (d.preview) d.preview = d.preview.replace(BRAND_TAG_, '');
   d.kind = kind;
   d.tip = tip;
   return {
