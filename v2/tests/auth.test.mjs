@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { PassThrough } from 'node:stream';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { createAuth } from '../backend/auth.mjs';
 import { createStore } from '../backend/store.mjs';
+
+// Every test database is closed at the end: the native SQLite driver can crash at exit with open ones.
+const opened = [];
+const openStore = async () => { const s = await createStore(':memory:'); opened.push(s); return s; };
+after(() => opened.forEach(s => s.close()));
 
 const origin = 'https://app.example';
 const ownerEmail = 'owner@example.com';
@@ -40,7 +45,7 @@ const pair = cookie => cookie.split(';')[0];
 const cookieValue = cookie => pair(cookie).split('=')[1];
 
 async function fixture({ token, identity, fetchImpl, store, ...overrides } = {}) {
-  store ??= await createStore(':memory:');
+  store ??= await openStore();
   const calls = [];
   const auth = createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKey, store, ...overrides,
     fetchImpl: fetchImpl ?? (async (url, options) => {
@@ -322,7 +327,7 @@ test('the refresh token is stored only encrypted, and sessions only as hashes', 
 
 test('a session survives a server restart and is renewed, then ends after 180 idle days', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-  const store = await createStore(':memory:');
+  const store = await openStore();
   const { cookie } = await signIn((await fixture({ store })).auth);
   const restarted = (await fixture({ store })).auth; // same database, new process
   const lookup = () => restarted.session(request('GET', '/v2/', { cookie }));
@@ -349,7 +354,7 @@ test('a session renewed after a day gets a fresh 400-day cookie', async t => {
 test('an expired access token is refreshed once for concurrent requests, with the stored refresh token', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   const g = google(() => Response.json(refreshed));
-  const store = await createStore(':memory:');
+  const store = await openStore();
   await signIn((await fixture({ store, fetchImpl: g.fetchImpl })).auth);
   const auth = (await fixture({ store, fetchImpl: g.fetchImpl })).auth; // restart: nothing cached in memory
   const [a, b] = await Promise.all([auth.accessToken(ownerEmail), auth.accessToken(ownerEmail)]);
@@ -367,7 +372,7 @@ test('an expired access token is refreshed once for concurrent requests, with th
 
 test('when Google ends the grant, every session ends and the page is told to sign in again', async () => {
   const g = google(() => Response.json({ error: 'invalid_grant' }, { status: 400 }));
-  const store = await createStore(':memory:');
+  const store = await openStore();
   const { cookie } = await signIn((await fixture({ store, fetchImpl: g.fetchImpl })).auth);
   const auth = (await fixture({ store, fetchImpl: g.fetchImpl })).auth;
   await assert.rejects(auth.accessToken(ownerEmail), e => e.status === 401 && /Sign in again/.test(e.message));
@@ -377,7 +382,7 @@ test('when Google ends the grant, every session ends and the page is told to sig
 
 test('a network failure during refresh keeps the grant and the session', async () => {
   const g = google(() => { throw new Error('private network detail'); });
-  const store = await createStore(':memory:');
+  const store = await openStore();
   const { cookie } = await signIn((await fixture({ store, fetchImpl: g.fetchImpl })).auth);
   const auth = (await fixture({ store, fetchImpl: g.fetchImpl })).auth;
   await assert.rejects(auth.accessToken(ownerEmail), e => e.status !== 401 && !/private network detail/.test(e.message));
@@ -387,7 +392,7 @@ test('a network failure during refresh keeps the grant and the session', async (
 
 test('Google rotating the refresh token replaces the stored one', async () => {
   const g = google(() => Response.json({ ...refreshed, refresh_token: 'test-private-rotated' }));
-  const store = await createStore(':memory:');
+  const store = await openStore();
   await signIn((await fixture({ store, fetchImpl: g.fetchImpl })).auth);
   const before = (await store.grant(ownerEmail)).sealed;
   await (await fixture({ store, fetchImpl: g.fetchImpl })).auth.accessToken(ownerEmail);
@@ -403,7 +408,7 @@ test('a sign-in without a refresh token is refused and stores nothing', async ()
 });
 
 test('a changed TOKEN_KEY drops the unreadable grant and asks for sign-in instead of crashing', async () => {
-  const store = await createStore(':memory:');
+  const store = await openStore();
   const { cookie } = await signIn((await fixture({ store })).auth);
   const auth = (await fixture({ store, tokenKey: Buffer.alloc(32, 9).toString("base64") })).auth;
   assert.equal(await auth.session(request('GET', '/v2/', { cookie })), null);
@@ -424,7 +429,7 @@ test('signing out removes the stored session', async () => {
 test('each allowed account signs in to its own session and Gmail grant', async () => {
   const second = 'teacher2@example.com';
   let who = ownerEmail;
-  const store = await createStore(':memory:');
+  const store = await openStore();
   const tokensFor = {};
   const { auth } = await fixture({ store, ownerEmail: `${ownerEmail}, ${second}`, fetchImpl: async (url, options) => {
     if (url === userinfoUrl) return Response.json({ email: who, email_verified: true });

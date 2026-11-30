@@ -1,5 +1,5 @@
 import { uploadAttachments } from './attachments.mjs';
-import { autoTitle, TEMPLATES } from './titles.mjs';
+import { autoTitle, recordingTitle, TEMPLATES } from './titles.mjs';
 
 const expired = 'You are signed out. Sign in again to continue; choose any files again afterwards.';
 async function checkResponse(response) {
@@ -636,7 +636,10 @@ function startUI() {
     const batches = [picked, ...(multi ? also : [])], today = ymd(new Date());
     if (k === 'message') return autoTitle({ kind: k, batches, day: today, topic: tpl?.topic });
     if (k === 'resources') return autoTitle({ kind: k, batches, day: today });
-    if (k === 'recorded') return autoTitle({ kind: k, batches, day: source() === 'zoom' ? (chosenRec()?.start || '').slice(0, 10) : '' });
+    if (k === 'recorded') {
+      const rec = source() === 'zoom' ? chosenRec() : null; // its own Zoom name wins over the automatic one
+      return recordingTitle(rec?.title, autoTitle({ kind: k, batches, day: (rec?.start || '').slice(0, 10) }));
+    }
     return autoTitle({ kind: k, batches, start: timed() ? $('start').value : '' });
   }
   function autoFill() {
