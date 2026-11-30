@@ -1,6 +1,6 @@
 # Rimons IELTS class mail
 
-The existing copy-and-paste email generator stays at **`/`**. **[`/v2` setup and live checks](v2/README.md)** are separate: V2 uses a private SQLite database, Gmail drafts with real attachments, and server-side Zoom automation. It does not use Google Sheets, upload class files to the site, or send emails automatically.
+Class mail V2 is the main site: opening **`/`** goes to **`/v2/`**. The original copy-and-paste generator (version 1) is kept at **`/v1/`**, and its old page addresses forward there. **[`/v2` setup and live checks](v2/README.md)**: V2 uses a private SQLite database, Gmail drafts with real attachments, and server-side Zoom automation. It does not use Google Sheets, upload class files to the site, or send emails automatically.
 
 ## Earlier Apps Script version
 
@@ -47,7 +47,7 @@ Resources: each file uploads to Google Drive as soon as you pick it (up to 20 MB
 
 Everything is stored in one Google Sheet the page makes in your Drive, called **Rimons IELTS class mail data**. You never need to open it, but it is there as a backup and you can look at it any time.
 
-This version’s code is in [`apps-script/`](apps-script). The root copy-and-paste pages (`index.html`, `live-*.html`, `record-*.html`) remain the existing production generator; neither this implementation nor V2 replaces them.
+This version’s code is in [`apps-script/`](apps-script). The version 1 copy-and-paste pages (`v1/index.html`, `v1/live-*.html`, `v1/record-*.html`) stay available at `/v1/`.
 
 ## One-time setup (about 15 minutes, easier on a computer)
 

@@ -336,8 +336,10 @@ function today_() {
 
 // "2026-11-27T20:00" -> "Fri, 27 Nov 2026, 8:00 PM (Bangladesh time)"; short: "Fri, 27 Nov, 8:00 PM"
 // Subject helpers. A long title is cut at a word, so the inbox line stays readable.
-// "Live class · Writing Task 2 · Sun 1 Dec, 8:00 PM". An automatic title such as
-// "Rimons IELTS Live Class · Batch 82 · 8 PM, 1 Dec" already names the kind and the date, so those are left out.
+// "Live class · Writing Task 2 · Sun 1 Dec, 8:00 PM [Rimons IELTS]": every subject ends with the brand, once.
+// An automatic title such as "Live Class · Batch 82 · 8 PM, 1 Dec [Rimons IELTS]" already names the kind and
+// the date, so those are left out.
+const BRAND_TAG_ = /\s*\[Rimons IELTS\]/g;
 const DATE_IN_TITLE_ = /\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/;
 function subject_(kind, d) {
   const name = KINDS[kind].subject, title = String(d.title || '');
@@ -345,8 +347,10 @@ function subject_(kind, d) {
   // Only when the title itself leads the subject (an untitled class or a no-class notice has none there).
   const led = !!parts[0] && title.startsWith(parts[0].replace(/…$/, ''));
   const dated = led && DATE_IN_TITLE_.test(title);
+  // The title is cut without its brand tag, so a long one never ends in half a tag.
+  const lead = led ? [clip_(title.replace(BRAND_TAG_, ''))] : parts.slice(0, 1);
   return [led && title.toLowerCase().includes(name.toLowerCase()) ? '' : name,
-    ...parts.filter((p, i) => !(dated && i > 0))].filter(Boolean).join(' · ');
+    ...lead, ...parts.slice(1).filter(() => !dated)].filter(Boolean).join(' · ').replace(BRAND_TAG_, '') + ' [Rimons IELTS]';
 }
 
 function clip_(t, n = 60) {
