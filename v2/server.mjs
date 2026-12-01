@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir, realpath, lstat } from 'node:fs/promises';
 import { isAbsolute, dirname, resolve, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createAuth } from './backend/auth.mjs';
+import { createAuth, SIGN_IN_PAGE } from './backend/auth.mjs';
 import { createGmail } from './backend/gmail.mjs';
 import { createZoom } from './backend/zoom.mjs';
 import { createStore } from './backend/store.mjs';
@@ -12,15 +12,7 @@ import mail from './backend/mail.cjs';
 const publicDir = new URL('./public/', import.meta.url);
 const json = (res, status, value) => { res.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}); res.end(JSON.stringify(value ?? null)); };
 const redirect = (res, to) => { res.writeHead(303, {Location: to}); res.end(); };
-const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#F4F6FB"><title>Sign in · Class mail</title><link rel="icon" href="/v2/favicon.svg" type="image/svg+xml">
-<body style="margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#F4F6FB;color:#0A1226;font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
-<main style="width:100%;max-width:400px;padding:32px 28px;border-radius:20px;background:#fff;box-shadow:0 1px 2px rgba(10,18,38,.06),0 8px 24px -8px rgba(10,18,38,.12)">
-<p style="margin:0 0 4px;color:#5B6478;font-size:14px">Rimons IELTS</p>
-<h1 style="margin:0 0 12px;font-size:24px;font-weight:600;line-height:1.25">Class mail</h1>
-<p style="margin:0 0 24px;color:#3B4660">Make class emails for your batches. Each one waits in your Gmail drafts, and you decide when to send it.</p>
-<form method="post" action="/v2/auth/login" style="margin:0"><button style="width:100%;min-height:52px;border:0;border-radius:12px;background:#2563EB;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer">Sign in with Google</button></form>
-<p style="margin:16px 0 0;color:#5B6478;font-size:14px">Use the Gmail account the class emails should come from. On Google’s permission page, tick <b>Manage drafts and send emails</b>, or Class mail cannot make your drafts.</p>
-</main></body></html>`;
+const loginPage = SIGN_IN_PAGE;
 
 async function readArgs(req) {
   let size = 0;

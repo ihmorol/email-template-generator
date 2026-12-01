@@ -49,14 +49,40 @@ function reply(res, status, { cookies, location, page = FAILED_PAGE } = {}) {
   res.end(status >= 400 ? page : undefined);
 }
 
-const failedPage = text => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in did not finish · Class mail</title>
-<body style="margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#F4F6FB;color:#0A1226;font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
-<main style="width:100%;max-width:400px;padding:32px 28px;border-radius:20px;background:#fff;box-shadow:0 1px 2px rgba(10,18,38,.06),0 8px 24px -8px rgba(10,18,38,.12)">
-<h1 style="margin:0 0 12px;font-size:24px;font-weight:600;line-height:1.25">Sign-in did not finish</h1>
-<p style="margin:0 0 24px;color:#3B4660">${text}</p>
-<form method="post" action="/v2/auth/login" style="margin:0"><button style="width:100%;min-height:52px;border:0;border-radius:12px;background:#2563EB;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer">Sign in with Google</button></form>
-<p style="margin:16px 0 0;text-align:center;font-size:14px"><a href="/v2/" style="color:#2563EB">Back to Class mail</a></p>
-</main></body></html>`;
+// Every sign-in page is one card that reads like a Class mail email: a navy banner, then a white body.
+// Inline only (the site's CSP allows inline styles and SVG, nothing else).
+const MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#FFB020"/><rect x="4.5" y="8" width="23" height="16.5" rx="3.5" fill="#0A1226"/><path d="m7.5 11.5 8.5 6.5 8.5-6.5" fill="none" stroke="#FFB020" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SIGN_IN = '<form method="post" action="/v2/auth/login"><button class="go">Sign in with Google</button></form>';
+// Google's own permission row, drawn so the box to tick is recognised on sight.
+const TICK = '<div class="tick"><p>On Google’s permission page, tick this box:</p><div class="row"><svg viewBox="0 0 20 20" aria-hidden="true"><rect width="20" height="20" rx="4" fill="#1A73E8"/><path d="m5.5 10.2 3 3 6-6.4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Manage drafts and send emails</b></div><p class="small">Without it Class mail cannot make your drafts. It never sends anything itself.</p></div>';
+const CSS = '*{box-sizing:border-box}html{background:#F4F6FB;color:#0A1226;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}' +
+  'body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px 16px}::selection{background:#FFB020;color:#0A1226}' +
+  'main{width:100%;max-width:420px;border-radius:20px;background:#fff;overflow:hidden;box-shadow:0 1px 2px rgba(10,18,38,.06),0 16px 40px -16px rgba(10,18,38,.28)}' +
+  '.top{padding:26px 28px 30px;color:#fff;background:radial-gradient(60% 95% at 100% 0%,rgba(37,99,235,.62),transparent 70%),radial-gradient(50% 75% at 72% 125%,rgba(20,140,170,.42),transparent 70%),radial-gradient(42% 65% at 0% 120%,rgba(255,176,32,.26),transparent 70%),#0A1226}' +
+  '.brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;letter-spacing:-.01em;color:#E8ECF5}.brand svg{width:30px;height:30px;flex:none}' +
+  'h1{margin:22px 0 0;font-size:30px;line-height:1.15;font-weight:700;letter-spacing:-.025em;text-wrap:balance}' +
+  '.body{padding:24px 28px 28px}p{margin:0;text-wrap:pretty}.lead{color:#3B4660}' +
+  'form{margin:22px 0 0}.go{display:block;width:100%;min-height:52px;border:0;border-radius:12px;background:#2563EB;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer;transition:background-color .15s cubic-bezier(.16,1,.3,1),transform .15s cubic-bezier(.16,1,.3,1)}' +
+  '.go:hover{background:#1D4ED8}.go:active{transform:translateY(1px)}.go:focus-visible{outline:3px solid #FFB020;outline-offset:3px}' +
+  '.tick{margin:22px 0 0;padding-top:20px;border-top:1px solid #E6E9F0;font-size:14px;color:#3B4660}' +
+  '.row{display:flex;align-items:center;gap:12px;margin:10px 0;padding:12px 14px;border:1px solid #D6DBE6;border-radius:10px;background:#fff;color:#202124;font-size:15px}.row svg{width:20px;height:20px;flex:none}.row b{font-weight:500}' +
+  '.small{font-size:14px;color:#5B6478}' +
+  '.alert{display:flex;gap:10px;align-items:flex-start;padding:14px 16px;border:1px solid #FECACA;border-radius:12px;background:#FEF2F2;color:#7F1D1D}.alert svg{width:20px;height:20px;flex:none;margin-top:2px}' +
+  '.foot{margin:18px 0 0;font-size:14px;color:#5B6478;text-align:center}a{color:#2563EB;text-underline-offset:3px}a:focus-visible{outline:2px solid #2563EB;outline-offset:2px;border-radius:2px}' +
+  '@media (max-width:420px){.top{padding:22px 22px 26px}.body{padding:22px}h1{font-size:26px}}';
+export function authPage({ title, heading, body }) {
+  return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0A1226">' +
+    '<title>' + title + ' · Class mail</title><link rel="icon" href="/v2/favicon.svg" type="image/svg+xml"><style>' + CSS + '</style>' +
+    '<body><main><div class="top"><div class="brand">' + MARK + 'Rimons IELTS</div><h1>' + heading + '</h1></div><div class="body">' + body + '</div></main></body></html>';
+}
+export const SIGN_IN_PAGE = authPage({ title: 'Sign in', heading: 'Class mail', body:
+  '<p class="lead">Make class emails for your batches. Each one waits in your Gmail drafts, and you decide when to send it.</p>' + SIGN_IN + TICK +
+  '<p class="foot">Use the Gmail account the class emails should come from. The old generator is at <a href="/v1/">Version 1</a>.</p>' });
+const ALERT_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.25" fill="none" stroke="#DC2626" stroke-width="1.6"/><path d="M10 6v4.6" stroke="#DC2626" stroke-width="1.9" stroke-linecap="round"/><circle cx="10" cy="13.7" r="1.15" fill="#DC2626"/></svg>';
+// The reason stands out in the error colour; the way out is one button.
+const failedPage = text => authPage({ title: 'Sign-in did not finish', heading: 'Sign-in did not finish', body:
+  '<div class="alert" role="alert">' + ALERT_ICON + '<p>' + text + '</p></div>' + SIGN_IN +
+  '<p class="foot"><a href="/v2/">Back to Class mail</a></p>' });
 const FAILED_PAGE = failedPage('This sign-in page was already used, or Google took too long to answer. Nothing was changed. Start again here.');
 // Why Google sign-in was refused, in words the person at the browser can act on.
 const PAGES = {
