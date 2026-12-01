@@ -19,7 +19,7 @@ const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta na
 <h1 style="margin:0 0 12px;font-size:24px;font-weight:600;line-height:1.25">Class mail</h1>
 <p style="margin:0 0 24px;color:#3B4660">Make class emails for your batches. Each one waits in your Gmail drafts, and you decide when to send it.</p>
 <form method="post" action="/v2/auth/login" style="margin:0"><button style="width:100%;min-height:52px;border:0;border-radius:12px;background:#2563EB;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer">Sign in with Google</button></form>
-<p style="margin:16px 0 0;color:#5B6478;font-size:14px">Use the Gmail account the class emails should come from.</p>
+<p style="margin:16px 0 0;color:#5B6478;font-size:14px">Use the Gmail account the class emails should come from. On Google’s permission page, tick <b>Manage drafts and send emails</b>, or Class mail cannot make your drafts.</p>
 </main></body></html>`;
 
 async function readArgs(req) {
