@@ -40,7 +40,9 @@ function readCookie(req, name) {
 function reply(res, status, { cookies, location, page = FAILED_PAGE } = {}) {
   res.statusCode = status;
   res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  // A failure page holds a sign-in form: with no-referrer the browser would send "Origin: null" and the form
+  // would be refused. strict-origin sends only this site's origin, never the page address with Google's code.
+  res.setHeader('Referrer-Policy', status >= 400 ? 'strict-origin' : 'no-referrer');
   if (cookies) res.setHeader('Set-Cookie', cookies);
   if (location) res.setHeader('Location', location);
   if (status >= 400) res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -52,13 +54,14 @@ const failedPage = text => `<!doctype html><html lang="en"><meta charset="utf-8"
 <main style="width:100%;max-width:400px;padding:32px 28px;border-radius:20px;background:#fff;box-shadow:0 1px 2px rgba(10,18,38,.06),0 8px 24px -8px rgba(10,18,38,.12)">
 <h1 style="margin:0 0 12px;font-size:24px;font-weight:600;line-height:1.25">Sign-in did not finish</h1>
 <p style="margin:0 0 24px;color:#3B4660">${text}</p>
-<a href="/v2/" style="display:block;box-sizing:border-box;width:100%;padding:14px;border-radius:12px;background:#2563EB;color:#fff;text-align:center;text-decoration:none;font-size:17px;font-weight:600">Try again</a>
+<form method="post" action="/v2/auth/login" style="margin:0"><button style="width:100%;min-height:52px;border:0;border-radius:12px;background:#2563EB;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer">Sign in with Google</button></form>
+<p style="margin:16px 0 0;text-align:center;font-size:14px"><a href="/v2/" style="color:#2563EB">Back to Class mail</a></p>
 </main></body></html>`;
-const FAILED_PAGE = failedPage('Google took too long to answer, or this sign-in link was already used. Nothing was changed. Please try again.');
+const FAILED_PAGE = failedPage('This sign-in page was already used, or Google took too long to answer. Nothing was changed. Start again here.');
 // Why Google sign-in was refused, in words the person at the browser can act on.
 const PAGES = {
   account: failedPage('This Google account cannot use Class mail. Sign in with one of the Gmail accounts added to it, or ask the owner to add yours.'),
-  drafts: failedPage('Class mail needs your permission to make Gmail drafts. Try again, and on Google’s permission page tick the box for Gmail drafts.'),
+  drafts: failedPage('Class mail needs permission to make Gmail drafts. Sign in again, and on Google’s permission page tick the box <b>Manage drafts and send emails</b> before you press Continue. Class mail only makes drafts; you send them yourself.'),
 };
 const refused = (reason, text) => Object.assign(new Error(text), { page: PAGES[reason] });
 // OWNER_EMAIL: one Gmail address, or several separated by commas.
@@ -220,6 +223,7 @@ export function createAuth({ origin, clientId, clientSecret, ownerEmail, tokenKe
     const binding = readCookie(req, flowName), key = flowKey(binding);
     // Claimed in one database step, before either network call: a second callback finds it used.
     const flow = binding && query.getAll('state').length === 1 ? await store.claimSignIn(key, query.get('state')) : null;
+    if (!flow && await session(req)) return reply(res, 303, { location: app.origin + '/v2/' });
     if (!flow) {
       console.error('Sign-in failed:', !binding ? 'no sign-in cookie came back' : 'sign-in flow unknown, expired, reused or state mismatch');
       return reply(res, 403);
