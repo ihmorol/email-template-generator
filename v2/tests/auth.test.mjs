@@ -469,6 +469,33 @@ test('a refused sign-in says why: an account not added, or the Gmail box left un
   const unticked = await fixture({ token: { access_token: accessToken, refresh_token: refreshToken, token_type: 'Bearer', expires_in: 3600, scope: 'openid https://www.googleapis.com/auth/userinfo.email' } });
   const res2 = await finish(unticked.auth, await start(unticked.auth));
   assertDenied(res2);
-  assert.match(res2.wire, /tick the box for Gmail drafts/);
+  assert.match(res2.wire, /tick the box <b>Manage drafts and send emails<\/b>/);
   assert.equal(await unticked.store.grant(ownerEmail), null);
+});
+
+test('a refused sign-in offers a fresh sign-in in one click, and the Gmail page names the box to tick', async () => {
+  const unticked = await fixture({ token: { access_token: accessToken, refresh_token: refreshToken, token_type: 'Bearer', expires_in: 3600, scope: 'openid email' } });
+  const res = await finish(unticked.auth, await start(unticked.auth));
+  assert.match(res.wire, /<form method="post" action="\/v2\/auth\/login"[\s\S]*Sign in with Google/);
+  assert.match(res.wire, /Manage drafts and send emails/);
+});
+
+test('going back to Google after signing in and allowing again lands in Class mail, not on an error', async () => {
+  const { auth } = await fixture();
+  const flow = await start(auth);
+  const done = await finish(auth, flow);
+  const session = done.cookies.map(pair).find(c => c.startsWith('__Host-v2-session=') && cookieValue(c));
+  // The same Google answer again, with the flow cookie gone but the new session cookie present.
+  const again = await handle(auth.callback, request('GET', `${callbackPath}?state=${flow.state}&code=test-private-code`, { cookie: session }));
+  assert.equal(again.status, 303); assert.equal(again.location, origin + '/v2/');
+  // Without a session it is still refused, with a way to start again.
+  const stranger = await handle(auth.callback, request('GET', `${callbackPath}?state=${flow.state}&code=c`));
+  assert.equal(stranger.status, 403); assert.match(stranger.wire, /action="\/v2\/auth\/login"/);
+});
+
+test('the failure page lets its sign-in form send this site as Origin, and never the page address', async () => {
+  const { auth } = await fixture();
+  const res = await finish(auth, await start(auth), '', new URLSearchParams({ state: 'x', code: 'test-private-code' }));
+  assert.equal(res.status, 403);
+  assert.match(res.wire, /referrer-policy: strict-origin\r\n/i); // not no-referrer (Origin: null), not the full URL
 });
