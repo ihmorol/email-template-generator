@@ -95,7 +95,8 @@ export async function createHandler({origin, auth, gmail, zoom, store, assetBase
       }
       const session = await auth.session(req, res);
       if (req.method === 'GET' && path === '/v2/') {
-        if (!session) res.setHeader('Referrer-Policy', 'same-origin');
+        // Under no-referrer Safari sends "Origin: null" on this page's POSTs, which the Origin check refuses.
+        res.setHeader('Referrer-Policy', 'same-origin');
         const html = session ? await readFile(new URL('index.html', publicDir)) : loginPage;
         res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}); return res.end(html);
       }
