@@ -47,7 +47,7 @@ Resources: each file uploads to Google Drive as soon as you pick it (up to 20 MB
 
 Everything is stored in one Google Sheet the page makes in your Drive, called **Rimons IELTS class mail data**. You never need to open it, but it is there as a backup and you can look at it any time.
 
-This version’s code is in [`apps-script/`](apps-script). The version 1 copy-and-paste pages (`v1/index.html`, `v1/live-*.html`, `v1/record-*.html`) stay available at `/v1/`.
+This version’s code is in [`apps-script/`](apps-script). The version 1 copy-and-paste page (`v1/index.html`) stays available at `/v1/`: paste the class details in any form (a Zoom or Teams invitation, a recording share, a WhatsApp message, a list, values with no labels, or just the link; tap an example under the box to see each), pick one of five designs, and tap **Copy design** at the bottom of the screen. The paste reader is `v1/parse.js`; its tests (`v1/parse.test.mjs`, run by `npm test`) cover every example in `v1/samples.js`. Header pictures are in `v1/img/`; emails load them free from jsDelivr, pinned to the commit that added them, so merge with a merge commit (not a squash). To change them, run `python scripts/v1_images.py` (Windows, needs Pillow), commit and push the pictures, and put that commit in `IMG` in `v1/index.html`.
 
 ## One-time setup (about 15 minutes, easier on a computer)
 

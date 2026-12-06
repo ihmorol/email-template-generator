@@ -6,7 +6,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "test": "node --expose-gc --test v2/tests/*.test.mjs"
+    "test": "node --expose-gc --test v2/tests/*.test.mjs v1/*.test.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
