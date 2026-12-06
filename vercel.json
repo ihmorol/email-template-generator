@@ -11,7 +11,8 @@
     { "src": "/", "status": 307, "headers": { "Location": "/v2/", "Cache-Control": "no-store" } },
     { "src": "/v1", "status": 308, "headers": { "Location": "/v1/" } },
     { "src": "/index\\.html", "status": 308, "headers": { "Location": "/v1/" } },
-    { "src": "/(live-form|live-mail|record-form|record-mail)\\.html", "status": 308, "headers": { "Location": "/v1/$1.html" } },
+    { "src": "/(?:v1/)?live-(?:form|mail)\\.html", "status": 308, "headers": { "Location": "/v1/#live" } },
+    { "src": "/(?:v1/)?record-(?:form|mail)\\.html", "status": 308, "headers": { "Location": "/v1/#recorded" } },
     { "src": "/(?:api|v2|apps-script|demo|node_modules)(?:/.*)?", "status": 404 },
     { "src": "/(?:package(?:-lock)?\\.json|vercel\\.json|\\.vercelignore|readme\\.md)", "status": 404 }
   ]

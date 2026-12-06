@@ -4,7 +4,7 @@ V2 is the main site: `/` opens `/v2/`, and the old copy-and-paste generator (ver
 
 ## One-time setup
 
-1. **Host on Vercel (the live site):** `vercel.json` sends `/v2` and `/v2/*` to one function, `api/v2.js`, and `/` to `/v2/`; version 1 is the static pages in `v1/`, and its old addresses (`/live-form.html` and so on) forward to `/v1/`. In the Vercel project:
+1. **Host on Vercel (the live site):** `vercel.json` sends `/v2` and `/v2/*` to one function, `api/v2.js`, and `/` to `/v2/`; version 1 is the single static page `v1/index.html`, and its old addresses (`/live-form.html`, `/v1/record-mail.html` and so on) forward to it. In the Vercel project:
    - **Storage → Create Database → Turso**, connected to this project. It adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. V2 creates its tables on first use.
    - **Settings → Environment Variables (Production):** the settings in step 4, with `APP_ORIGIN=https://YOUR-DOMAIN` and `NODE_ENV=production`. Leave `DATABASE_PATH` unset.
    - Google sign-in works only on `APP_ORIGIN`, so preview deployments show the sign-in page but cannot finish it.
