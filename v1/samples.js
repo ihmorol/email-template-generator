@@ -49,4 +49,15 @@ meet.google.com/abc-defg-hij` },
   { name: 'YouTube recording', text: `Listening Section 3 recording (1.5 hours) https://youtu.be/dQw4w9WgXcQ` },
 
   { name: 'Messy one-liner', text: `Reading class 12/12/2026 20:00-21:30 BD time zoom.us/j/81234567890 passcode-ab12cd` },
+
+  { name: 'No labels', text: `Writing Task 2
+Opinion essays and timing
+Sat 12 Dec, 8pm–9:30pm
+https://us02web.zoom.us/j/81234567890
+812 3456 7890
+482913` },
+
+  { name: 'One line, commas', text: `Listening practice, tomorrow 7:30pm, 1 hour, https://zoom.us/j/9876543210, ab12cd` },
+
+  { name: 'No link yet', text: `Writing class tomorrow 8pm, passcode 1234` },
 ];

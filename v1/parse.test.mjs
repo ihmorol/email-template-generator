@@ -50,6 +50,23 @@ test('a messy one-liner: numeric date, 24-hour range, link without https, passco
     link: 'https://zoom.us/j/81234567890', meetingId: '812 3456 7890', passcode: 'ab12cd' });
 });
 
+test('no labels at all: values one after another', () => {
+  assert.deepEqual(sample('No labels'), { ...blank,
+    kind: 'live', title: 'Writing Task 2', date: 'Sat 12 Dec', time: '8:00 PM', length: '1 h 30 min',
+    link: 'https://us02web.zoom.us/j/81234567890', meetingId: '812 3456 7890', passcode: '482913', agenda: 'Opinion essays and timing' });
+});
+
+test('one line with commas, no labels', () => {
+  assert.deepEqual(sample('One line, commas'), { ...blank,
+    kind: 'live', title: 'Listening practice', date: 'Mon 7 Dec', time: '7:30 PM', length: '1 h',
+    link: 'https://zoom.us/j/9876543210', meetingId: '987 654 3210', passcode: 'ab12cd' });
+});
+
+test('no link yet: details are read, but there is nothing to send', () => {
+  const r = sample('No link yet');
+  assert.deepEqual([r.kind, r.link, r.title, r.date, r.time, r.passcode], ['', '', 'Writing class', 'Mon 7 Dec', '8:00 PM', '1234']);
+});
+
 test('times in every common form', () => {
   const t = s => parseZoom(s + ' https://zoom.us/j/81234567890', NOW).time;
   assert.equal(t('class at 8pm'), '8:00 PM');
@@ -80,6 +97,43 @@ test('lengths, and "join 5 minutes early" is not one', () => {
   assert.equal(l('please join 5 minutes early'), '');
   assert.equal(minutesOf('1 h 30 min'), 90);
   assert.equal(clockOf('8:00 PM'), 20 * 60);
+});
+
+test('review cases: words that only look like dates, codes or times', () => {
+  const p = s => parseZoom(s + '\nhttps://zoom.us/j/81234567890', NOW);
+  assert.equal(p('Mark 8 questions for homework').date, '');
+  assert.equal(p('Mark 8 questions for homework').title, 'Mark 8 questions for homework');
+  assert.equal(p('We decided 5 topics').date, '');
+  assert.equal(p('you will pass 2 tests').passcode, '');
+  assert.equal(p('Passcode 482913').passcode, '482913');
+  assert.equal(p('Task 2 - 8:30pm').time, '8:30 PM');
+  assert.equal(p('Task 2 - 8:30pm').title, 'Task 2');
+});
+
+test('review cases: titles come out clean', () => {
+  const p = s => parseZoom(s, NOW);
+  const r = p('Reading class 20:00-21:30\nhttps://zoom.us/j/81234567890');
+  assert.equal(r.title, 'Reading class'); assert.equal(r.length, '1 h 30 min');
+  assert.equal(p('Reading class 12:00 - 1:30\nhttps://zoom.us/j/81234567890').title, 'Reading class');
+  const w = p('Writing Task 1 — Wednesday 8 to 9:30 https://zoom.us/j/81234567890');
+  assert.deepEqual([w.title, w.date, w.time, w.length], ['Writing Task 1', 'Wed 9 Dec', '8:00 PM', '1 h 30 min']);
+  const d = p('Class on 7/12 8pm https://zoom.us/j/81234567890');
+  assert.deepEqual([d.title, d.date, d.time], ['Class', 'Mon 7 Dec', '8:00 PM']);
+  assert.equal(p('Recording of Speaking Part 3 (Dec 5) https://youtu.be/abc').title, 'Recording of Speaking Part 3');
+  assert.equal(p('Speaking Mock | 8 PM BST | 7 Dec https://zoom.us/j/81234567890').title, 'Speaking Mock');
+  assert.equal(p('Speaking class tomorrow morning 9.30 https://zoom.us/j/81234567890').title, 'Speaking class');
+  assert.equal(p('Join us at 8pm for the IELTS writing session https://zoom.us/j/81234567890').title, 'Join us for the IELTS writing session');
+});
+
+test('review cases: a Teams invitation', () => {
+  const r = parseZoom(`Microsoft Teams meeting
+Join on your computer, mobile app or room device
+Click here to join the meeting
+https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc
+Meeting ID: 123 456 789 012
+Passcode: abC123`, NOW);
+  // Teams boilerplate is never the title; the email falls back to its default one.
+  assert.deepEqual([r.kind, r.title, r.meetingId, r.passcode], ['live', '', '123 456 789 012', 'abC123']);
 });
 
 test('no link means nothing to send; a password word alone is not a passcode', () => {

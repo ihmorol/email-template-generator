@@ -12,10 +12,8 @@ FONTS = Path('C:/Windows/Fonts')
 W, SS = 1120, 4  # final width, supersampling factor
 
 KIND = {
-    'live': dict(tint='#E7F6EC', tint2='#CDEBD6', accent='#16A34A', deep='#15803D',
-                 title='Live class', sub='Join on Zoom from this email', band='Live class on Zoom'),
-    'recorded': dict(tint='#FEF3E2', tint2='#FADDB0', accent='#D97706', deep='#92400E',
-                     title='Class recording', sub='Watch any time, on any device', band='Class recording'),
+    'live': dict(accent='#16A34A', title='Live class', band='Live class on Zoom'),
+    'recorded': dict(accent='#D97706', title='Class recording', band='Class recording'),
 }
 
 
