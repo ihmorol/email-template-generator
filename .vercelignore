@@ -8,3 +8,5 @@ v2/tests/
 v2/docs/
 **/.env*
 *.sqlite*
+scripts/
+v1/*.test.mjs

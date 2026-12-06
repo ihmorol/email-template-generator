@@ -1,68 +1,461 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Class Form</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            background: linear-gradient(to right, #1a3b5d, #2a9df4);
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            margin: 0;
-        }
-        .form-container {
-            background: white;
-            padding: 20px;
-            border-radius: 10px;
-            box-shadow: 0 0 10px rgba(0, 0, 0, 0);
-            width: 400px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            text-align: center;
-        }
-        input, textarea {
-            width: 100%;
-            padding: 10px;
-            margin: 10px 0;
-            border: 1px solid #ccc;
-            border-radius: 5px;
-            box-sizing: border-box;
-        }
-        button {
-            width: 100%;
-            padding: 10px;
-            background: linear-gradient(to right, #1a3b5d, #2a9df4);
-            color: white;
-            border: none;
-            border-radius: 5px;
-            cursor: pointer;
-            font-size: 16px;
-            margin-top: 10px;
-        }
-        button:hover {
-            background: linear-gradient(to left, #1a3b5d, #2a9df4);
-        }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Class mail (copy &amp; paste) · Rimons IELTS</title>
+<meta name="theme-color" content="#F4F6FB">
+<style>
+:root{--page:#F4F6FB;--ink:#0A1226;--ink2:#3B4660;--muted:#5B6478;--line:rgba(10,18,38,.08);--line2:rgba(10,18,38,.18);--brand:#2563EB;--ok:#15803D;--err:#B91C1C;
+--shadow:0 1px 2px rgba(10,18,38,.06),0 8px 24px -8px rgba(10,18,38,.12);--bar:calc(68px + env(safe-area-inset-bottom))}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100dvh;padding-bottom:var(--bar);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:15px;line-height:1.45;color:var(--ink);background:var(--page);accent-color:var(--brand)}
+.wrap{max-width:1100px;margin:0 auto;padding:12px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:900px){.wrap{grid-template-columns:380px minmax(0,1fr);align-items:start}}
+h1{grid-column:1/-1;margin:4px 4px 0;font-size:17px;font-weight:600}
+.card{background:#fff;border-radius:16px;padding:16px;box-shadow:var(--shadow)}
+.ico{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+button{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+::selection{background:#C7D7FE;color:var(--ink)}
+body{caret-color:var(--brand)}
+input::placeholder,textarea::placeholder{color:#6B7385}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+
+.seg{display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--page);margin-bottom:16px}
+.seg button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:36px;border:0;border-radius:8px;background:transparent;color:var(--ink2);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.seg button{transition:background-color .15s,color .15s}
+.seg button:hover:not([aria-pressed=true]){background:rgba(10,18,38,.06);color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+
+label{display:block;font-weight:600;font-size:13px;margin:12px 0 4px}
+label small{font-weight:400;color:var(--muted)}
+input,textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);padding:8px 12px;border:1px solid var(--line2);border-radius:10px;background:#fff}
+/* Phones keep 16px inputs: smaller text makes iOS zoom the page on every tap. */
+@media (min-width:600px){input,textarea{font-size:15px}}
+textarea{min-height:56px;resize:vertical}
+input:focus,textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px rgba(37,99,235,.18)}
+input[aria-invalid=true]{border-color:var(--err)}
+
+.paste-head{display:flex;align-items:end;justify-content:space-between;gap:8px}
+.paste-head label{margin-top:0}
+.mini{display:inline-flex;align-items:center;gap:6px;min-height:32px;margin-bottom:4px;padding:4px 10px;border:1px solid var(--line2);border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.mini .ico{width:16px;height:16px}
+.mini:hover{border-color:var(--brand);color:var(--brand)}
+textarea.invite{min-height:120px;font-size:14px;line-height:1.45}
+.examples{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:8px;font-size:12px;color:var(--muted)}
+.examples button{min-height:28px;padding:2px 8px;border:1px dashed var(--line2);border-radius:999px;background:transparent;color:var(--ink2);font:inherit;font-size:12px;cursor:pointer}
+.examples button:hover{border-style:solid;color:var(--brand)}
+.found{min-height:20px;margin-top:8px;font-size:13px;color:var(--muted)}
+.found b{color:var(--ok);font-weight:600}.found .miss{color:var(--err);font-weight:600}
+
+.field-name{font-weight:600;font-size:13px;margin:16px 0 4px}
+.designs{display:flex;flex-wrap:wrap;gap:6px}
+.designs button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 10px;border:1px solid var(--line2);border-radius:999px;background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.designs i{width:10px;height:10px;border-radius:3px;flex:none;box-shadow:inset 0 0 0 1px rgba(10,18,38,.2)}
+.designs button:hover:not([aria-pressed=true]){border-color:rgba(10,18,38,.35)}
+.designs button[aria-pressed=true]{border-color:var(--brand);box-shadow:inset 0 0 0 1px var(--brand);background:#F5F8FF;color:var(--brand)}
+
+.edit{margin-top:16px;border-top:1px solid var(--line2);padding-top:4px}
+.edit summary{display:flex;align-items:center;gap:6px;min-height:40px;font-size:14px;font-weight:600;cursor:pointer;list-style:none;color:var(--ink2)}
+.edit summary::-webkit-details-marker{display:none}
+.edit summary .ico{width:16px;height:16px}
+.edit summary:hover{color:var(--ink)}
+.edit[open] summary{color:var(--ink)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.row3{display:flex;gap:8px}.row3>div{flex:1;min-width:0}
+
+@media (pointer:coarse){.seg button,.mini,.designs button,.examples button,.edit summary{min-height:44px}}
+
+/* The copy buttons stay on screen wherever you scroll. */
+.actions{position:fixed;left:0;right:0;bottom:0;z-index:8;padding:0 12px calc(16px + env(safe-area-inset-bottom));pointer-events:none}
+.actions button{pointer-events:auto;box-shadow:0 2px 4px rgba(10,18,38,.08),0 10px 24px -6px rgba(10,18,38,.28)}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-width:560px;margin:0 auto}
+@media (min-width:900px){.btns{max-width:1076px;grid-template-columns:186px 186px;justify-content:start}}
+.btns button{white-space:nowrap;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:6px 10px;border-radius:12px;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.primary{border:0;background:var(--brand);color:#fff;transition:background-color .15s,opacity .15s}
+.primary:hover{background:#1D4ED8}
+/* Before a link is pasted the button looks unavailable; a tap still explains what is missing. */
+.primary[aria-disabled=true]{opacity:.5}
+.primary.done{background:var(--ok)}
+.secondary{border:1px solid var(--line2);background:#fff;color:var(--ink);transition:border-color .15s}
+.secondary:hover{border-color:rgba(10,18,38,.35)}
+.secondary.done{color:var(--ok);border-color:var(--ok)}
+.primary:active,.secondary:active{transform:scale(.98)}
+
+.toast{position:fixed;left:50%;bottom:calc(var(--bar) + 10px);z-index:9;max-width:calc(100% - 24px);padding:10px 16px;border-radius:12px;background:var(--ink);color:#fff;font-size:14px;font-weight:600;box-shadow:var(--shadow);
+transform:translate(-50%,8px);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.ok{background:var(--ok)}.toast.err{background:var(--err)}
+.prev h2{margin:0 0 6px 4px;font-size:13px;font-weight:600;color:var(--muted)}
+#preview{border-radius:16px;overflow:hidden}
+</style>
 </head>
 <body>
-    <div class="form-container">
-        <h2>Choose Template</h2>
-        
-        <button onclick="redirectLive()">Live Class Mail</button>
-        <button onclick="redirectRecord()">Recorded Class Mail</button>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="wrap">
+  <h1>Class mail</h1>
+
+  <div class="side card">
+    <div class="seg" role="group" aria-label="Kind of email">
+      <button type="button" data-kind="live" aria-pressed="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-4v12l-6-4"/></svg><span>Live class</span></button>
+      <button type="button" data-kind="recorded" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/></svg><span>Recording</span></button>
     </div>
-    <script>
-        function redirectLive() {
-            window.location.href = 'live-form.html';
-        }
-        function redirectRecord() {
-            window.location.href = 'record-form.html';
-        }
-    </script>
+
+    <div class="paste-head">
+      <label for="invite">Class details</label>
+      <button type="button" class="mini" id="pasteBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span>Paste</span></button>
+    </div>
+    <textarea id="invite" class="invite" spellcheck="false" placeholder="Paste the Zoom invitation, a message, or just the link"></textarea>
+    <div class="examples" id="examples"><span>Try</span></div>
+    <div class="found" id="found" aria-live="polite"></div>
+
+    <div class="field-name" id="designLabel">Design</div>
+    <div class="designs" role="group" aria-labelledby="designLabel" id="designs"></div>
+
+    <details class="edit" id="edit">
+      <summary><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Edit details</summary>
+      <label for="title">Title</label>
+      <input id="title" type="text" autocomplete="off">
+      <div class="row3">
+        <div><label for="date">Date</label><input id="date" type="text" autocomplete="off"></div>
+        <div data-live><label for="time">Start time</label><input id="time" type="text" autocomplete="off"></div>
+        <div><label for="length" id="lengthLabel">Duration</label><input id="length" type="text" autocomplete="off"></div>
+      </div>
+      <label for="link">Link</label>
+      <input id="link" type="url" inputmode="url" autocomplete="off">
+      <div class="row">
+        <div data-live>
+          <label for="meetingId">Meeting ID</label>
+          <input id="meetingId" type="text" inputmode="numeric" autocomplete="off" placeholder="812 3456 7890">
+        </div>
+        <div>
+          <label for="passcode">Passcode</label>
+          <input id="passcode" type="text" autocomplete="off" placeholder="482913">
+        </div>
+      </div>
+      <label for="agenda">In this class <small>(one per line)</small></label>
+      <textarea id="agenda" rows="3"></textarea>
+      <label for="note">Note</label>
+      <textarea id="note" rows="2"></textarea>
+    </details>
+  </div>
+
+  <div class="prev">
+    <h2>Preview</h2>
+    <div id="preview"></div>
+  </div>
+</div>
+
+<div class="actions">
+  <div class="btns">
+    <button type="button" class="primary" id="copyDesign"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg><span>Copy design</span></button>
+    <button type="button" class="secondary" id="copySubject"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg><span>Copy subject</span></button>
+  </div>
+</div>
+
+<script src="parse.js"></script>
+<script src="samples.js"></script>
+<script>
+// Header pictures (drawn by scripts/v1_images.py, kept in v1/img/) are served free by the jsDelivr CDN straight
+// from this public GitHub repository, pinned to the commit that added them, so the address never changes and every
+// inbox can load it (Gmail drops pasted data: images). The preview uses the same address, so what the teacher sees
+// is what students get. That commit is on main once this is merged with a merge commit (not squashed).
+// After redrawing: commit and push the pictures, then put the new commit here.
+const IMG = 'https://cdn.jsdelivr.net/gh/ihmorol/email-template-generator@44075b7fccc8c0a6587917c0faf7a627c8d4ba1a/v1/img/';
+const KINDS = {
+  live: { label: 'Live class', ink: '#15803D', lengthLabel: 'Duration', button: 'Join the class', fallback: 'IELTS live class', agendaTitle: 'In this class' },
+  recorded: { label: 'Class recording', ink: '#92400E', lengthLabel: 'Length', button: 'Watch the recording', fallback: 'IELTS class recording', agendaTitle: 'In this recording' },
+};
+// Example values for the empty boxes: real-looking, so it is clear what goes where and in what form.
+const today = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const EXAMPLES = {
+  live: { title: 'Writing Task 2: opinion essays', date: today, time: '8:00 PM', length: '1 h 30 min', link: 'https://us02web.zoom.us/j/81234567890',
+    agenda: 'Plan an essay in 5 minutes\nWrite a full Task 2 answer', note: 'Bring a pen and paper.' },
+  recorded: { title: 'Speaking Part 2: describing a place', date: today, time: '', length: '1 h 25 min', link: 'https://zoom.us/rec/share/…',
+    agenda: 'Model answers for three cue cards', note: 'Pause and answer before the model answer.' },
+};
+// Five designs, each its own layout.
+const DESIGNS = {
+  clean: { name: 'Clean card', swatch: '#2563EB', html: cleanCard },
+  ticket: { name: 'Class ticket', swatch: '#15803D', html: classTicket },
+  spotlight: { name: 'Spotlight', swatch: '#0A1226', html: spotlight },
+  classic: { name: 'Classic Rimons', swatch: '#1A3B5D', html: classicRimons },
+  simple: { name: 'Simple letter', swatch: '#FFFFFF', html: simpleLetter },
+};
+const ids = ['title', 'date', 'time', 'length', 'link', 'meetingId', 'passcode', 'agenda', 'note'];
+const $ = id => document.getElementById(id);
+// Remembers the last email between visits; private browsing may refuse storage, which is fine.
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+let design = DESIGNS[store.get('v1.design')] ? store.get('v1.design') : 'clean';
+let kind = location.hash === '#recorded' ? 'recorded' : location.hash === '#live' ? 'live' : store.get('v1.kind') || 'live';
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const webUrl = s => { try { return /^https?:$/.test(new URL(s).protocol); } catch { return false; } };
+
+// "8:00 PM" + 90 min → "8:00 – 9:30 PM"; across noon → "11:30 AM – 1:00 PM".
+function timeRange(time, length) {
+  const start = clockOf(time), mins = minutesOf(length);
+  if (start == null) return time;
+  if (!mins) return clockText(start);
+  const a = clockText(start), b = clockText(start + mins);
+  return (a.slice(-2) === b.slice(-2) ? a.slice(0, -3) : a) + ' – ' + b;
+}
+
+// Only what a student needs at a glance: what, when, how to get in, what they will do.
+function data() {
+  const v = Object.fromEntries(ids.map(id => [id, $(id).value.trim()]));
+  const k = KINDS[kind], live = kind === 'live';
+  const time = live && v.time ? timeRange(v.time, v.length) : '';
+  return { k, kind, live, title: v.title || k.fallback,
+    // The time range already says how long the class is; the length shows on its own only without one.
+    when: [v.date, time, !time && v.length ? v.length : ''].filter(Boolean).join(' · '),
+    codes: [['Meeting ID', live ? v.meetingId : ''], ['Passcode', v.passcode]].filter(c => c[1]),
+    link: webUrl(v.link) ? v.link : '',
+    agenda: v.agenda.split('\n').map(s => s.replace(/^[\s•*\-–]+/, '').trim()).filter(Boolean).slice(0, 4),
+    note: v.note };
+}
+
+// Email rules for every design: tables and inline styles only, fluid up to 560px and no <style> block,
+// because Gmail drops <style> from a pasted design. Everything the teacher types goes through esc().
+const FONT = "'Plus Jakarta Sans',Arial,Helvetica,sans-serif";
+const MONO = "SFMono-Regular,Consolas,'Liberation Mono',Menlo,monospace";
+const tbl = (style, inner) => '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"' + (style ? ' style="' + style + '"' : '') + '>' + inner + '</table>';
+const frame = (bg, rows) => tbl('background:' + bg + ';font-family:' + FONT, '<tr><td align="center" style="padding:16px 8px">' + tbl('max-width:560px', rows) + '</td></tr>');
+const href = d => d.link ? esc(d.link) : '#';
+// The cell behind a picture carries a colour and text style, so with pictures off the alt text still reads well.
+const pic = (d, name, radius, bg, color) => '<tr><td style="background:' + bg + ';color:' + color + ';font-size:16px;font-weight:600;border-radius:' + radius + '">' +
+  '<img src="' + IMG + name + '-' + d.kind + '.png" width="560" alt="Rimons IELTS · ' + d.k.label + '" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:' + radius + '"></td></tr>';
+const button = (d, style) => '<a href="' + href(d) + '" style="display:inline-block;text-decoration:none;font-size:16px;font-weight:600;' + style + '">' + d.k.button + '</a>';
+// "Mon 7 Dec · 8:30 – 10:00 PM": each part stays on one line, so a narrow screen wraps only at the "·".
+const keep = s => esc(s).split(' · ').map(p => '<span style="white-space:nowrap">' + p + '</span>').join(' &middot; ');
+const LINKS = [['https://www.rimonsielts.com/', '&copy; ' + new Date().getFullYear() + ' Rimons IELTS'], ['https://wa.me/+8801873405061', 'WhatsApp'],
+  ['https://www.facebook.com/RimonsIELTS', 'Facebook'], ['https://www.youtube.com/@RimonsIELTS', 'YouTube']];
+const footer = (color, bg) => '<tr><td align="center" style="padding:14px 8px;font-size:11px;line-height:1.6;color:' + color +
+  (bg ? ';background:' + bg + ';border-radius:0 0 8px 8px' : '') + '">' +
+  LINKS.map(([h, t]) => '<a href="' + h + '" style="color:' + color + ';text-decoration:none">' + t + '</a>').join('&nbsp;&middot;&nbsp;') + '</td></tr>';
+
+// Colour sets for the shared parts.
+// Lets very long words wrap inside a phone-width card instead of widening it.
+const WRAP = 'word-break:break-word;overflow-wrap:anywhere';
+// Two codes share the row, the longer meeting ID getting more of it; one code takes all of it.
+const cellWidth = (all, i) => all.length > 1 ? (i ? '40%' : '60%') : '100%';
+const LIGHT = { ink: '#0A1226', body: '#3B4660', muted: '#5B6478', box: '#F4F6FB' };
+const DARK = { ink: '#FFFFFF', body: '#C3CADB', muted: '#98A1B6', box: '#1B2540' };
+
+// Meeting ID and passcode side by side: a small label over the code.
+const codeCells = (d, th, align = 'left') => tbl('', '<tr>' + d.codes.map(([label, value], i, all) =>
+  '<td width="' + cellWidth(all, i) + '" valign="top" style="padding:0 ' + (i ? '0 0 8px' : '8px 0 0') + ';text-align:' + align + '">' +
+  '<div style="font-size:12px;color:' + th.muted + '">' + label + '</div>' +
+  '<div style="margin-top:2px;font-size:17px;font-weight:600;font-family:' + MONO + ';letter-spacing:0.03em;color:' + th.ink + ';' + WRAP + '">' + esc(value) + '</div></td>').join('') + '</tr>');
+
+// "In this class": a short list with quiet bullets.
+const agendaList = (d, th, top = 20) => !d.agenda.length ? '' :
+  '<div style="margin-top:' + top + 'px;font-size:13px;font-weight:600;color:' + th.ink + '">' + d.k.agendaTitle + '</div>' +
+  tbl('margin-top:6px', d.agenda.map(a => '<tr><td width="18" valign="top" style="width:18px;padding:2px 0;font-size:15px;line-height:1.5;color:' + th.muted + '">&bull;</td>' +
+    '<td valign="top" style="padding:2px 0;font-size:15px;line-height:1.5;color:' + th.body + ';' + WRAP + '">' + esc(a) + '</td></tr>').join(''));
+
+const noteLine = (d, th, align = 'left') => d.note ? '<div style="margin-top:16px;font-size:14px;line-height:1.5;text-align:' + align + ';color:' + th.muted + ';' + WRAP + '">' + esc(d.note) + '</div>' : '';
+
+// Clean card: the answer-sheet picture, title, when, the two codes in one soft box, a short list, one button.
+function cleanCard(d) {
+  return frame('#F4F6FB',
+    '<tr><td style="background:#FFFFFF;border-radius:16px;box-shadow:0 1px 2px rgba(10,18,38,0.06),0 8px 24px -8px rgba(10,18,38,0.12)">' +
+    tbl('', pic(d, 'clean', '16px 16px 0 0', '#FBF9F4', '#0A1226')) +
+    '<div style="padding:24px">' +
+    '<div style="font-size:22px;line-height:1.3;font-weight:600;color:#0A1226;' + WRAP + '">' + esc(d.title) + '</div>' +
+    (d.when ? '<div style="margin-top:6px;font-size:16px;line-height:1.45;color:#3B4660">' + keep(d.when) + '</div>' : '') +
+    (d.codes.length ? tbl('margin-top:20px;background:#F4F6FB;border-radius:12px', '<tr><td style="padding:12px 16px">' + codeCells(d, LIGHT) + '</td></tr>') : '') +
+    agendaList(d, LIGHT) +
+    '<div style="margin-top:24px">' + button(d, 'display:block;padding:14px 24px;border-radius:10px;background:#2563EB;color:#FFFFFF;text-align:center') + '</div>' +
+    noteLine(d, LIGHT, 'center') +
+    '</div></td></tr>' + footer('#5B6478'));
+}
+
+// Class ticket: coloured strip, title and when, a dashed tear line, then the codes as a stub with a dark button.
+function classTicket(d) {
+  return frame('#EEF1F6',
+    '<tr><td style="padding:12px 24px;background:' + d.k.ink + ';border-radius:16px 16px 0 0">' +
+      tbl('', '<tr><td style="font-size:13px;font-weight:600;color:#FFFFFF">' + d.k.label + '</td><td align="right" style="font-size:13px;color:#FFFFFF">Rimons IELTS</td></tr>') + '</td></tr>' +
+    '<tr><td style="padding:24px 24px 20px;background:#FFFFFF">' +
+      '<div style="font-size:24px;line-height:1.25;font-weight:700;color:#0A1226;' + WRAP + '">' + esc(d.title) + '</div>' +
+      (d.when ? '<div style="margin-top:8px;font-size:16px;font-weight:600;color:#3B4660">' + keep(d.when) + '</div>' : '') +
+      agendaList(d, LIGHT) + '</td></tr>' +
+    '<tr><td style="padding:0 24px;background:#FFFFFF"><div style="border-top:2px dashed #CBD2E0;height:0;font-size:0;line-height:0">&nbsp;</div></td></tr>' +
+    '<tr><td style="padding:20px 24px 24px;background:#FFFFFF;border-radius:0 0 16px 16px">' +
+      (d.codes.length ? '<div style="margin-bottom:20px">' + codeCells(d, LIGHT) + '</div>' : '') +
+      button(d, 'display:block;padding:14px 20px;border-radius:10px;background:#0A1226;color:#FFFFFF;text-align:center') +
+      noteLine(d, LIGHT, 'center') + '</td></tr>' +
+    footer('#5B6478'));
+}
+
+// Spotlight: a dark poster. Picture, big centred title and when, the codes as two tiles, a round button.
+function spotlight(d) {
+  const tile = ([label, value], i, all) => '<td width="' + cellWidth(all, i) + '" valign="top" style="padding:0 4px">' +
+    '<div style="padding:12px 8px;border-radius:12px;background:#1B2540;text-align:center">' +
+    '<div style="font-size:12px;color:#98A1B6">' + label + '</div>' +
+    '<div style="margin-top:4px;font-size:18px;font-weight:600;font-family:' + MONO + ';color:#FFFFFF;' + WRAP + '">' + esc(value) + '</div></div></td>';
+  return frame('#0A1226',
+    pic(d, 'spotlight', '16px 16px 0 0', '#111A2E', '#FFFFFF') +
+    '<tr><td align="center" style="padding:8px 24px 0;background:#111A2E;text-align:center">' +
+      '<div style="margin-top:4px;font-size:28px;line-height:1.2;font-weight:700;color:#FFFFFF;' + WRAP + '">' + esc(d.title) + '</div>' +
+      (d.when ? '<div style="margin-top:8px;font-size:16px;color:#C3CADB">' + keep(d.when) + '</div>' : '') + '</td></tr>' +
+    (d.codes.length ? '<tr><td style="padding:24px 20px 0;background:#111A2E">' + tbl('', '<tr>' + d.codes.map(tile).join('') + '</tr>') + '</td></tr>' : '') +
+    (d.agenda.length ? '<tr><td style="padding:16px 24px 0;background:#111A2E">' + agendaList(d, DARK, 4) + '</td></tr>' : '') +
+    '<tr><td align="center" style="padding:24px 24px 0;background:#111A2E">' + button(d, 'padding:14px 44px;border-radius:999px;background:#2563EB;color:#FFFFFF') + '</td></tr>' +
+    '<tr><td style="padding:0 24px 28px;background:#111A2E;border-radius:0 0 16px 16px">' + noteLine(d, DARK, 'center') + '</td></tr>' +
+    footer('#98A1B6'));
+}
+
+// Classic Rimons: navy picture band, a short details table, a navy footer bar.
+function classicRimons(d) {
+  const rows = [['Class', esc(d.title)], d.when && [d.live ? 'When' : 'Recorded', keep(d.when)],
+    ...d.codes.map(([l, v]) => [l, '<span style="font-family:' + MONO + ';letter-spacing:0.03em">' + esc(v) + '</span>'])].filter(Boolean);
+  const row = ([label, value]) => '<tr><td width="32%" valign="top" style="padding:10px 12px 10px 0;border-bottom:1px solid #E2E8F0;font-size:13px;color:#5B6478">' + label + '</td>' +
+    '<td valign="top" style="padding:10px 0;border-bottom:1px solid #E2E8F0;font-size:15px;font-weight:600;color:#0A1226;' + WRAP + '">' + value + '</td></tr>';
+  return frame('#EEF3F9',
+    pic(d, 'classic', '8px 8px 0 0', '#1A3B5D', '#FFFFFF') +
+    '<tr><td style="padding:24px;background:#FFFFFF">' +
+      tbl('border-top:2px solid #1A3B5D', rows.map(row).join('')) +
+      agendaList(d, LIGHT) +
+      '<div style="margin-top:24px">' + button(d, 'padding:12px 28px;border-radius:6px;background:#1A3B5D;color:#FFFFFF') + '</div>' +
+      noteLine(d, LIGHT) +
+    '</td></tr>' + footer('#CBD5E0', '#1A3B5D'));
+}
+
+// Simple letter: no pictures or boxes, a few lines like a note from the teacher.
+function simpleLetter(d) {
+  const p = (html, style) => '<p style="margin:0 0 14px' + (style ? ';' + style : '') + '">' + html + '</p>';
+  return frame('#FFFFFF',
+    '<tr><td style="padding:8px 4px;font-size:16px;line-height:1.6;color:#0A1226;text-align:left;' + WRAP + '">' +
+    p((d.live ? 'Our next live class is <b>' + esc(d.title) + '</b>' : 'The recording of <b>' + esc(d.title) + '</b> is ready') +
+      (d.when ? ', ' + keep(d.when) : '') + '.') +
+    (d.codes.length ? p(d.codes.map(([l, v]) => l + ' <b>' + esc(v) + '</b>').join(' &nbsp;&middot;&nbsp; '), 'color:#3B4660') : '') +
+    (d.agenda.length ? '<ul style="margin:0 0 14px;padding-left:22px;color:#3B4660">' + d.agenda.map(a => '<li style="margin:0 0 4px">' + esc(a) + '</li>').join('') + '</ul>' : '') +
+    p('<a href="' + href(d) + '" style="color:#1D4ED8;font-weight:600;text-decoration:underline">' + d.k.button + ' &rarr;</a>') +
+    (d.note ? p(esc(d.note), 'color:#3B4660') : '') +
+    p('Rimons IELTS', 'margin:0;font-weight:600') +
+    '</td></tr>' + footer('#5B6478'));
+}
+
+const emailHtml = d => DESIGNS[design].html(d);
+
+function plainText(d) {
+  return [d.title, d.when, ...d.codes.map(([l, v]) => l + ': ' + v), ...d.agenda.map(a => '- ' + a),
+    '', d.k.button + ': ' + d.link, d.note, '', 'Rimons IELTS'].filter(x => x != null && x !== false).join('\n').replace(/\n{3,}/g, '\n\n');
+}
+const subject = d => (d.live ? 'Live class: ' : 'Recording: ') + d.title + (d.live && d.when ? ' · ' + d.when : '') + ' [Rimons IELTS]';
+
+$('designs').innerHTML = Object.entries(DESIGNS).map(([key, t]) =>
+  '<button type="button" data-design="' + key + '"><i style="background:' + t.swatch + '"></i>' + t.name + '</button>').join('');
+document.querySelectorAll('[data-design]').forEach(b => b.onclick = () => { design = b.dataset.design; say(''); render(); });
+
+function render() {
+  document.querySelectorAll('[data-design]').forEach(b => b.setAttribute('aria-pressed', b.dataset.design === design));
+  store.set('v1.design', design);
+  document.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === kind));
+  document.querySelectorAll('[data-live]').forEach(e => e.hidden = kind !== 'live');
+  for (const [id, example] of Object.entries(EXAMPLES[kind])) $(id).placeholder = example;
+  $('lengthLabel').textContent = KINDS[kind].lengthLabel;
+  // One short status line: ready, plus anything worth checking.
+  const missing = [['title', 'title'], ['date', 'date'], ['time', 'time', 'live'], ['passcode', 'passcode']]
+    .filter(([, id, only]) => (!only || only === kind) && !$(id).value.trim()).map(f => f[0]);
+  const hasLink = webUrl($('link').value.trim());
+  $('found').innerHTML = !hasLink ? '<span class="miss">' + ($('link').value.trim() ? 'The link must start with https://' : 'Paste the class details or a link') + '</span>'
+    : '<b>&#10003; Ready</b>' + (missing.length ? ' &middot; Missing: ' + missing.join(', ') : '');
+  $('copyDesign').setAttribute('aria-disabled', !hasLink);
+  $('preview').innerHTML = emailHtml(data());
+  store.set('v1.kind', kind);
+  ids.forEach(id => store.set('v1.' + id, $(id).value));
+}
+
+// One notice above the copy bar, where it shows on a phone too; it fades after a few seconds.
+let toastTimer;
+function say(text, cls) {
+  const t = $('toast'); clearTimeout(toastTimer);
+  if (!text) { t.className = 'toast'; return; }
+  t.textContent = text; t.className = 'toast show ' + (cls || '');
+  toastTimer = setTimeout(() => t.className = 'toast', cls === 'err' ? 5000 : 3000);
+}
+// A copy button turns green with a tick for 2 seconds, then goes back to its own icon and words.
+function flash(button, label) {
+  const text = button.querySelector('span'), ico = button.querySelector('svg');
+  const was = button.dataset.label ||= text.textContent, wasIcon = button.dataset.icon ||= ico.innerHTML;
+  text.textContent = label; ico.innerHTML = '<path d="M20 6 9 17l-5-5"/>'; button.classList.add('done');
+  clearTimeout(button.timer);
+  button.timer = setTimeout(() => { text.textContent = was; ico.innerHTML = wasIcon; button.classList.remove('done'); }, 2000);
+}
+
+// The link is the one thing the email cannot do without; refuse to copy a design whose button goes nowhere.
+function ready() {
+  const raw = $('link').value.trim(), ok = webUrl(raw);
+  $('link').setAttribute('aria-invalid', !ok);
+  if (!ok) {
+    say(raw ? 'The link must start with https:// (fix it in Edit details)' : 'Paste the class details or a link first', 'err');
+    if (raw) { $('edit').open = true; $('link').focus(); } else $('invite').focus();
+  }
+  return ok;
+}
+
+async function copy(html, text) {
+  try {
+    if (!html) await navigator.clipboard.writeText(text);
+    else await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]);
+    return true;
+  } catch {
+    // Older browsers: copy from a temporary off-screen box the classic way.
+    const box = html ? Object.assign(document.createElement('div'), { innerHTML: html })
+      : Object.assign(document.createElement('textarea'), { value: text });
+    box.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.append(box);
+    const r = document.createRange(), s = getSelection();
+    if (html) { r.selectNodeContents(box); s.removeAllRanges(); s.addRange(r); } else box.select();
+    const ok = document.execCommand('copy');
+    s.removeAllRanges(); box.remove();
+    return ok;
+  }
+}
+
+$('copyDesign').onclick = async () => {
+  if (!ready()) return;
+  const d = data();
+  if (await copy(emailHtml(d), plainText(d))) { flash($('copyDesign'), 'Copied'); say('Copied. Paste it into the Gmail message', 'ok'); }
+  else say('Could not copy. Select the preview and copy it', 'err');
+};
+$('copySubject').onclick = async () => {
+  if (await copy('', subject(data()))) { flash($('copySubject'), 'Copied'); say('Subject copied', 'ok'); }
+  else say('Could not copy the subject', 'err');
+};
+document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { kind = b.dataset.kind; say(''); render(); });
+ids.forEach(id => { $(id).value = store.get('v1.' + id) || ''; $(id).oninput = () => { $('link').removeAttribute('aria-invalid'); render(); }; });
+
+// One paste fills everything. Every detail is replaced, even with nothing, so last class's passcode or
+// list can never leak into this class's email.
+function fromInvite(pasted) {
+  const text = $('invite').value;
+  if (!text.trim()) return render();
+  const z = parseZoom(text);
+  if (z.kind) kind = z.kind;
+  for (const id of ids) $(id).value = z[id] || '';
+  $('link').removeAttribute('aria-invalid');
+  if (pasted) say(z.link ? 'Filled in. Check the preview, then Copy design' : 'No link found in the paste yet', z.link ? 'ok' : 'err');
+  render();
+}
+$('invite').value = store.get('v1.invite') || '';
+$('invite').oninput = e => { store.set('v1.invite', $('invite').value); fromInvite(!e || e.inputType === 'insertFromPaste'); };
+// On phones a long-press paste is fiddly: one tap reads the clipboard (the browser may ask first).
+$('pasteBtn').onclick = async () => {
+  try { $('invite').value = await navigator.clipboard.readText(); $('invite').oninput(); }
+  catch { say('Your browser blocked the clipboard. Long-press the box and choose Paste', 'err'); $('invite').focus(); }
+};
+// Example pastes, to see how each style of message turns into an email.
+$('examples').insertAdjacentHTML('beforeend', PASTE_SAMPLES.map((s, i) => '<button type="button" data-sample="' + i + '">' + esc(s.name) + '</button>').join(''));
+document.querySelectorAll('[data-sample]').forEach(b => b.onclick = () => {
+  $('invite').value = PASTE_SAMPLES[b.dataset.sample].text; $('invite').oninput();
+});
+render();
+</script>
 </body>
 </html>
