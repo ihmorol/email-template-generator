@@ -123,13 +123,11 @@ def spotlight(kind):
 
 
 def classic(kind):
-    """Classic Rimons: navy band with fine diagonal stripes, the name large, a light-blue rule."""
+    """Classic Rimons: a flat navy band, the name in normal case, the kind under it, a light-blue rule."""
     k = KIND[kind]
     c = Canvas(260, '#1A3B5D')
-    for x in range(-260, W + 260, 28):
-        c.poly([(x, 260), (x + 260, 0), (x + 270, 0), (x + 10, 260)], fill='#1E4268')
-    c.text((64, 70), 'RIMONS IELTS', font('segoeuib.ttf', 60), '#FFFFFF', spacing=6)
-    c.text((66, 154), k['band'], font('seguisb.ttf', 40), '#9DB8FF')
+    c.text((64, 132), 'Rimons IELTS', font('seguisb.ttf', 72), '#FFFFFF', anchor='ls')
+    c.text((66, 192), k['band'], font('segoeui.ttf', 38), '#B9CCF5', anchor='ls')
     c.circle(980, 126, 74, fill='#14304D', outline='#2A9DF4', width=6)
     (camera if kind == 'live' else play)(c, 980 if kind == 'live' else 986, 126, 64, '#FFFFFF')
     c.rect((0, 246, W, 260), fill='#2A9DF4')
