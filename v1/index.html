@@ -44,10 +44,9 @@ input[aria-invalid=true]{border-color:var(--err)}
 .mini{display:inline-flex;align-items:center;gap:6px;min-height:32px;margin-bottom:4px;padding:4px 10px;border:1px solid var(--line2);border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .mini .ico{width:16px;height:16px}
 .mini:hover{border-color:var(--brand);color:var(--brand)}
+.tools{display:flex;gap:6px}
+select.mini{padding-right:28px;appearance:none;-webkit-appearance:none;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%233B4660' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center}
 textarea.invite{min-height:120px;font-size:14px;line-height:1.45}
-.examples{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:8px;font-size:12px;color:var(--muted)}
-.examples button{min-height:28px;padding:2px 8px;border:1px dashed var(--line2);border-radius:999px;background:transparent;color:var(--ink2);font:inherit;font-size:12px;cursor:pointer}
-.examples button:hover{border-style:solid;color:var(--brand)}
 .found{min-height:20px;margin-top:8px;font-size:13px;color:var(--muted)}
 .found b{color:var(--ok);font-weight:600}.found .miss{color:var(--err);font-weight:600}
 
@@ -65,9 +64,8 @@ textarea.invite{min-height:120px;font-size:14px;line-height:1.45}
 .edit summary:hover{color:var(--ink)}
 .edit[open] summary{color:var(--ink)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
-.row3{display:flex;gap:8px}.row3>div{flex:1;min-width:0}
 
-@media (pointer:coarse){.seg button,.mini,.designs button,.examples button,.edit summary{min-height:44px}}
+@media (pointer:coarse){.seg button,.mini,.designs button,.edit summary{min-height:44px}}
 
 /* The copy buttons stay on screen wherever you scroll. */
 .actions{position:fixed;left:0;right:0;bottom:0;z-index:8;padding:0 12px calc(16px + env(safe-area-inset-bottom));pointer-events:none}
@@ -106,10 +104,12 @@ transform:translate(-50%,8px);opacity:0;pointer-events:none;transition:opacity .
 
     <div class="paste-head">
       <label for="invite">Class details</label>
-      <button type="button" class="mini" id="pasteBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span>Paste</span></button>
+      <span class="tools">
+        <select class="mini" id="examples" aria-label="Load an example"><option value="">Examples</option></select>
+        <button type="button" class="mini" id="pasteBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span>Paste</span></button>
+      </span>
     </div>
     <textarea id="invite" class="invite" spellcheck="false" placeholder="Paste the Zoom invitation, a message, or just the link"></textarea>
-    <div class="examples" id="examples"><span>Try</span></div>
     <div class="found" id="found" aria-live="polite"></div>
 
     <div class="field-name" id="designLabel">Design</div>
@@ -119,23 +119,13 @@ transform:translate(-50%,8px);opacity:0;pointer-events:none;transition:opacity .
       <summary><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Edit details</summary>
       <label for="title">Title</label>
       <input id="title" type="text" autocomplete="off">
-      <div class="row3">
-        <div><label for="date">Date</label><input id="date" type="text" autocomplete="off"></div>
-        <div data-live><label for="time">Start time</label><input id="time" type="text" autocomplete="off"></div>
-        <div><label for="length" id="lengthLabel">Duration</label><input id="length" type="text" autocomplete="off"></div>
-      </div>
-      <label for="link">Link</label>
-      <input id="link" type="url" inputmode="url" autocomplete="off">
+      <label for="when">When</label>
+      <input id="when" type="text" autocomplete="off">
       <div class="row">
-        <div data-live>
-          <label for="meetingId">Meeting ID</label>
-          <input id="meetingId" type="text" inputmode="numeric" autocomplete="off" placeholder="812 3456 7890">
-        </div>
-        <div>
-          <label for="passcode">Passcode</label>
-          <input id="passcode" type="text" autocomplete="off" placeholder="482913">
-        </div>
+        <div><label for="link">Link</label><input id="link" type="url" inputmode="url" autocomplete="off"></div>
+        <div><label for="passcode">Passcode</label><input id="passcode" type="text" autocomplete="off" placeholder="482913"></div>
       </div>
+      <input id="meetingId" type="hidden">
       <label for="agenda">In this class <small>(one per line)</small></label>
       <textarea id="agenda" rows="3"></textarea>
       <label for="note">Note</label>
@@ -165,27 +155,31 @@ transform:translate(-50%,8px);opacity:0;pointer-events:none;transition:opacity .
 // is what students get. That commit is on main once this is merged with a merge commit (not squashed).
 // After redrawing: commit and push the pictures, then put the new commit here.
 const IMG = 'https://cdn.jsdelivr.net/gh/ihmorol/email-template-generator@44075b7fccc8c0a6587917c0faf7a627c8d4ba1a/v1/img/';
+// V2's own banner photos (apps-script/assets/), from the same CDN, pinned to a commit on main.
+const V2_IMG = 'https://cdn.jsdelivr.net/gh/ihmorol/email-template-generator@564fc8511f7e80029983da3fcad8879b74330e2a/apps-script/assets/';
 const KINDS = {
-  live: { label: 'Live class', ink: '#15803D', lengthLabel: 'Duration', button: 'Join the class', fallback: 'IELTS live class', agendaTitle: 'In this class' },
-  recorded: { label: 'Class recording', ink: '#92400E', lengthLabel: 'Length', button: 'Watch the recording', fallback: 'IELTS class recording', agendaTitle: 'In this recording' },
+  live: { label: 'Live class', ink: '#15803D', dot: '#16A34A', button: 'Join the class', fallback: 'IELTS live class', agendaTitle: 'In this class' },
+  recorded: { label: 'Class recording', ink: '#92400E', dot: '#B5660A', button: 'Watch the recording', fallback: 'IELTS class recording', agendaTitle: 'In this recording' },
 };
 // Example values for the empty boxes: real-looking, so it is clear what goes where and in what form.
 const today = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const EXAMPLES = {
-  live: { title: 'Writing Task 2: opinion essays', date: today, time: '8:00 PM', length: '1 h 30 min', link: 'https://us02web.zoom.us/j/81234567890',
+  live: { title: 'Writing Task 2: opinion essays', when: today + ' · 8:00 – 9:30 PM', link: 'https://us02web.zoom.us/j/81234567890',
     agenda: 'Plan an essay in 5 minutes\nWrite a full Task 2 answer', note: 'Bring a pen and paper.' },
-  recorded: { title: 'Speaking Part 2: describing a place', date: today, time: '', length: '1 h 25 min', link: 'https://zoom.us/rec/share/…',
+  recorded: { title: 'Speaking Part 2: describing a place', when: today + ' · 1 h 25 min', link: 'https://zoom.us/rec/share/…',
     agenda: 'Model answers for three cue cards', note: 'Pause and answer before the model answer.' },
 };
-// Five designs, each its own layout.
+// Seven designs, each its own layout; the two V2 ones are the email the V2 site sends.
 const DESIGNS = {
   clean: { name: 'Clean card', swatch: '#2563EB', html: cleanCard },
+  v2: { name: 'V2 card', swatch: '#EAF0FF', html: d => v2Card(d, V2_LIGHT) },
+  v2dark: { name: 'V2 dark', swatch: '#151C2E', html: d => v2Card(d, V2_DARK) },
   ticket: { name: 'Class ticket', swatch: '#15803D', html: classTicket },
   spotlight: { name: 'Spotlight', swatch: '#0A1226', html: spotlight },
   classic: { name: 'Classic Rimons', swatch: '#1A3B5D', html: classicRimons },
   simple: { name: 'Simple letter', swatch: '#FFFFFF', html: simpleLetter },
 };
-const ids = ['title', 'date', 'time', 'length', 'link', 'meetingId', 'passcode', 'agenda', 'note'];
+const ids = ['title', 'when', 'link', 'meetingId', 'passcode', 'agenda', 'note'];
 const $ = id => document.getElementById(id);
 // Remembers the last email between visits; private browsing may refuse storage, which is fine.
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -208,10 +202,7 @@ function timeRange(time, length) {
 function data() {
   const v = Object.fromEntries(ids.map(id => [id, $(id).value.trim()]));
   const k = KINDS[kind], live = kind === 'live';
-  const time = live && v.time ? timeRange(v.time, v.length) : '';
-  return { k, kind, live, title: v.title || k.fallback,
-    // The time range already says how long the class is; the length shows on its own only without one.
-    when: [v.date, time, !time && v.length ? v.length : ''].filter(Boolean).join(' · '),
+  return { k, kind, live, title: v.title || k.fallback, when: v.when,
     codes: [['Meeting ID', live ? v.meetingId : ''], ['Passcode', v.passcode]].filter(c => c[1]),
     link: webUrl(v.link) ? v.link : '',
     agenda: v.agenda.split('\n').map(s => s.replace(/^[\s•*\-–]+/, '').trim()).filter(Boolean).slice(0, 4),
@@ -272,6 +263,40 @@ function cleanCard(d) {
     '<div style="margin-top:24px">' + button(d, 'display:block;padding:14px 24px;border-radius:10px;background:#2563EB;color:#FFFFFF;text-align:center') + '</div>' +
     noteLine(d, LIGHT, 'center') +
     '</div></td></tr>' + footer('#5B6478'));
+}
+
+// V2 card and V2 dark: the email the V2 site sends. Banner photo, title, a date tile beside the time,
+// the codes in a soft box, a round blue button, and the note under a hairline.
+const V2_LIGHT = { page: '#F4F6FB', card: '#FFFFFF', ink: '#0A1226', body: '#3B4660', muted: '#5B6478', box: '#F4F6FB', line: '#E6E9F0', tileHead: '#0A1226', note: '#B5660A' };
+const V2_DARK = { page: '#0D1322', card: '#151C2E', ink: '#EEF1F8', body: '#C3CADB', muted: '#98A1B6', box: '#0D1322', line: '#27314A', tileHead: '#2B3A5C', note: '#F0A85A' };
+function v2Card(d, c) {
+  // "Sat 12 Dec · 8:00 – 9:30 PM": a parsed date becomes the tile, the rest sits beside it in large type.
+  const [first, ...rest] = (d.when || '').split(' · ');
+  const day = first.match(/^(\w{3})\w*\s+(\d{1,2})\s+(\w{3})/);
+  const tile = day && '<table role="presentation" width="64" cellpadding="0" cellspacing="0" style="width:64px;border-collapse:separate;border:1px solid ' + c.line + ';border-radius:14px;text-align:center;background:' + c.card + '">' +
+    '<tr><td style="padding:5px 0;border-radius:13px 13px 0 0;background:' + c.tileHead + ';color:#FFFFFF;font-size:12px;font-weight:600">' + esc(day[3]) + '</td></tr>' +
+    '<tr><td style="padding:7px 0 0;color:' + c.ink + ';font-size:26px;line-height:1;font-weight:700">' + esc(day[2]) + '</td></tr>' +
+    '<tr><td style="padding:4px 0 8px;color:' + c.muted + ';font-size:12px;font-weight:600">' + esc(day[1]) + '</td></tr></table>';
+  // Large type beside the tile: each clock time stays whole, a narrow phone wraps at the dash.
+  const clockWrap = t => esc(t).replace(/\d{1,2}:\d{2}(?: [AP]M)?|\d+ h(?: \d+ min)?|\d+ min/g, m => '<span style="white-space:nowrap">' + m + '</span>');
+  const when = !d.when ? '' : tile
+    ? tbl('margin-top:20px', '<tr><td width="64" valign="top" style="width:64px">' + tile + '</td>' +
+      '<td valign="middle" style="padding-left:16px;font-size:' + (rest.length ? 24 : 16) + 'px;line-height:1.2;font-weight:700;color:' + c.ink + '">' + (rest.length ? clockWrap(rest.join(' · ')) : d.k.label) + '</td></tr>')
+    : '<div style="margin-top:16px;font-size:16px;color:' + c.body + '">' + keep(d.when) + '</div>';
+  const codeRow = ([label, value]) => '<tr><td style="padding:6px 12px 6px 0;color:' + c.muted + ';font-size:14px;white-space:nowrap">' + label + '</td>' +
+    '<td align="right" style="padding:6px 0;color:' + c.ink + ';font-size:17px;font-weight:600;font-family:' + MONO + ';letter-spacing:0.02em;' + WRAP + '">' + esc(value) + '</td></tr>';
+  return frame(c.page,
+    '<tr><td style="background:' + c.card + ';border-radius:20px;box-shadow:0 1px 2px rgba(10,18,38,0.06),0 8px 24px -8px rgba(10,18,38,0.12)">' +
+    '<img src="' + V2_IMG + d.kind + '.jpg" width="560" alt="Rimons IELTS · ' + d.k.label + '" style="display:block;width:100%;max-width:560px;height:auto;border:0;border-radius:20px 20px 0 0">' +
+    '<div style="padding:24px 20px">' +
+    '<div style="font-size:24px;line-height:1.25;font-weight:700;color:' + c.ink + ';' + WRAP + '">' + esc(d.title) + '</div>' +
+    '<div style="margin-top:8px;font-size:15px;color:' + c.body + '"><span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:' + d.k.dot + ';margin-right:8px;vertical-align:1px"></span>' + d.k.label + '</div>' +
+    when +
+    (d.codes.length ? tbl('margin-top:20px;background:' + c.box + ';border-radius:14px', '<tr><td style="padding:10px 16px">' + tbl('', d.codes.map(codeRow).join('')) + '</td></tr>') : '') +
+    agendaList(d, c) +
+    tbl('margin-top:24px', '<tr><td align="center" style="border-radius:999px;background:#2563EB">' + button(d, 'display:block;padding:15px 24px;border-radius:999px;color:#FFFFFF') + '</td></tr>') +
+    (d.note ? '<div style="margin-top:24px;padding-top:20px;border-top:1px solid ' + c.line + ';font-size:15px;line-height:1.5;color:' + c.body + ';' + WRAP + '"><span style="color:' + c.note + ';font-weight:600">Note</span>&nbsp; ' + esc(d.note) + '</div>' : '') +
+    '</div></td></tr>' + footer(c.muted));
 }
 
 // Class ticket: coloured strip, title and when, a dashed tear line, then the codes as a stub with a dark button.
@@ -356,12 +381,9 @@ function render() {
   document.querySelectorAll('[data-design]').forEach(b => b.setAttribute('aria-pressed', b.dataset.design === design));
   store.set('v1.design', design);
   document.querySelectorAll('[data-kind]').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === kind));
-  document.querySelectorAll('[data-live]').forEach(e => e.hidden = kind !== 'live');
   for (const [id, example] of Object.entries(EXAMPLES[kind])) $(id).placeholder = example;
-  $('lengthLabel').textContent = KINDS[kind].lengthLabel;
   // One short status line: ready, plus anything worth checking.
-  const missing = [['title', 'title'], ['date', 'date'], ['time', 'time', 'live'], ['passcode', 'passcode']]
-    .filter(([, id, only]) => (!only || only === kind) && !$(id).value.trim()).map(f => f[0]);
+  const missing = ['title', 'when', 'passcode'].filter(id => !$(id).value.trim()).map(id => id === 'when' ? 'date and time' : id);
   const hasLink = webUrl($('link').value.trim());
   $('found').innerHTML = !hasLink ? '<span class="miss">' + ($('link').value.trim() ? 'The link must start with https://' : 'Paste the class details or a link') + '</span>'
     : '<b>&#10003; Ready</b>' + (missing.length ? ' &middot; Missing: ' + missing.join(', ') : '');
@@ -438,6 +460,9 @@ function fromInvite(pasted) {
   if (!text.trim()) return render();
   const z = parseZoom(text);
   if (z.kind) kind = z.kind;
+  // The time range already says how long the class is; the length shows on its own only without a time.
+  const time = kind === 'live' && z.time ? timeRange(z.time, z.length) : '';
+  z.when = [z.date, time, !time && z.length ? z.length : ''].filter(Boolean).join(' · ');
   for (const id of ids) $(id).value = z[id] || '';
   $('link').removeAttribute('aria-invalid');
   if (pasted) say(z.link ? 'Filled in. Check the preview, then Copy design' : 'No link found in the paste yet', z.link ? 'ok' : 'err');
@@ -451,10 +476,11 @@ $('pasteBtn').onclick = async () => {
   catch { say('Your browser blocked the clipboard. Long-press the box and choose Paste', 'err'); $('invite').focus(); }
 };
 // Example pastes, to see how each style of message turns into an email.
-$('examples').insertAdjacentHTML('beforeend', PASTE_SAMPLES.map((s, i) => '<button type="button" data-sample="' + i + '">' + esc(s.name) + '</button>').join(''));
-document.querySelectorAll('[data-sample]').forEach(b => b.onclick = () => {
-  $('invite').value = PASTE_SAMPLES[b.dataset.sample].text; $('invite').oninput();
-});
+$('examples').insertAdjacentHTML('beforeend', PASTE_SAMPLES.map((s, i) => '<option value="' + i + '">' + esc(s.name) + '</option>').join(''));
+$('examples').onchange = e => {
+  if (e.target.value === '') return;
+  $('invite').value = PASTE_SAMPLES[e.target.value].text; e.target.value = ''; $('invite').oninput();
+};
 render();
 </script>
 </body>
